@@ -44,21 +44,45 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Accept Android SDK licenses
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.16.1-api36-${{ runner.os }}
+          restore-keys: |
+            robolectric-4.16.1-
+
+      - name: Prepare Android SDK licenses and API 37 platform
         run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+
           SDKMANAGER=""
           if command -v sdkmanager >/dev/null 2>&1; then
-            SDKMANAGER="sdkmanager"
-          elif [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -n "$SDK_ROOT" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
+
           if [ -n "$SDKMANAGER" ]; then
+            echo "Using sdkmanager: ${SDKMANAGER}"
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            echo "Android SDK licenses accepted via: ${SDKMANAGER}"
+            if [ -n "$SDK_ROOT" ] && [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+              echo "Installing Android SDK platform 37.0 and build-tools 37.0.0..."
+              "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" || echo "::warning::sdkmanager could not pre-install android-37.0; Gradle/AGP will attempt auto-download."
+            fi
           else
-            echo "::warning::sdkmanager not found on runner; relying on pre-accepted SDK licenses."
+            echo "::warning::sdkmanager not found on runner; relying on pre-installed SDK packages."
+          fi
+
+          if [ -n "$SDK_ROOT" ]; then
+            echo "Installed platforms:"
+            ls -la "$SDK_ROOT/platforms" 2>/dev/null || true
+            echo "Installed build-tools:"
+            ls -la "$SDK_ROOT/build-tools" 2>/dev/null || true
           fi
 
       - name: Prepare debug signing keystore
@@ -80,14 +104,22 @@ jobs:
             echo "::warning::debug.keystore.base64 not found; generated a new debug keystore. Google Sign-In requires registering its SHA-1 in Firebase Console."
           fi
 
-      - name: Check Firebase config
+      - name: Verify required Firebase config files
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
-          if [ -f "app/google-services.json" ]; then
-            echo "Found app/google-services.json."
-          else
-            echo "::warning::app/google-services.json not found. Google Sign-In and Firestore will not connect until it is present."
+          MISSING=0
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::error::Missing app/google-services.json — required for R.string.default_web_client_id, Google Sign-In, and Firestore."
+            MISSING=1
           fi
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            echo "::error::Missing app/src/main/res/values/firebase_applet_config.xml — required for R.string.firestore_database_id."
+            MISSING=1
+          fi
+          if [ "$MISSING" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Verified app/google-services.json and app/src/main/res/values/firebase_applet_config.xml."
 
       - name: Select Gradle runner (wrapper or system Gradle 9.3.1)
         working-directory: ${{ steps.find_project.outputs.project_dir }}
@@ -113,12 +145,45 @@ jobs:
       - name: Run unit and Robolectric tests
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
-          "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace
+          "$GRADLE_CMD" :app:testDebugUnitTest \
+            --no-daemon \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+
+      - name: Print failed test details (if any)
+        if: failure()
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          if [ -d "app/build/test-results/testDebugUnitTest" ]; then
+            for xml in app/build/test-results/testDebugUnitTest/*.xml; do
+              [ -f "$xml" ] || continue
+              if grep -qE "<failure|<error" "$xml"; then
+                echo "===== FAILED TEST XML: $xml ====="
+                cat "$xml"
+              fi
+            done
+          else
+            echo "No test-results XML directory found — failure occurred before test execution (e.g. SDK, dependency download, or compile error)."
+          fi
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RIFT-ARENA-test-reports
+          path: |
+            ${{ steps.find_project.outputs.project_dir }}/app/build/reports/tests/testDebugUnitTest
+            ${{ steps.find_project.outputs.project_dir }}/app/build/test-results/testDebugUnitTest
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Build Debug APK
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
-          "$GRADLE_CMD" :app:assembleDebug --stacktrace
+          "$GRADLE_CMD" :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Verify APK and write summary
         id: verify_apk
