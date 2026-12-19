@@ -5,29 +5,69 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Locate Android project root
+        id: find_project
+        run: |
+          if [ -f "settings.gradle.kts" ]; then
+            PROJECT_DIR="."
+          else
+            FOUND="$(find . -maxdepth 3 -name "settings.gradle.kts" -not -path "*/.*" | head -n 1 || true)"
+            if [ -z "$FOUND" ]; then
+              echo "::error::Could not find settings.gradle.kts in repository."
+              exit 1
+            fi
+            PROJECT_DIR="$(dirname "$FOUND")"
+          fi
+          echo "project_dir=${PROJECT_DIR}" >> "$GITHUB_OUTPUT"
+          echo "Detected Android project root: ${PROJECT_DIR}"
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Setup Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="sdkmanager"
+          elif [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            echo "Android SDK licenses accepted via: ${SDKMANAGER}"
+          else
+            echo "::warning::sdkmanager not found on runner; relying on pre-accepted SDK licenses."
+          fi
 
       - name: Prepare debug signing keystore
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          else
+          if [ -f "debug.keystore.base64" ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64."
+          elif [ ! -f "debug.keystore" ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -37,28 +77,82 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            echo "::warning::debug.keystore.base64 not found; generated a new debug keystore. Google Sign-In requires registering its SHA-1 in Firebase Console."
           fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
+      - name: Check Firebase config
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          if [ -f "app/google-services.json" ]; then
+            echo "Found app/google-services.json."
+          else
+            echo "::warning::app/google-services.json not found. Google Sign-In and Firestore will not connect until it is present."
+          fi
 
-      - name: Run unit & Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Select Gradle runner (wrapper or system Gradle 9.3.1)
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Using repository Gradle wrapper (./gradlew)."
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "Gradle wrapper files not present in repo; using Gradle 9.3.1 from setup-gradle."
+          fi
+          ls -la
+          echo "Checking gradle directory:"
+          ls -la gradle/ gradle/wrapper/ 2>/dev/null || true
+
+      - name: Show Java and Gradle versions
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          java -version
+          "$GRADLE_CMD" --version
+
+      - name: Run unit and Robolectric tests
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          "$GRADLE_CMD" :app:assembleDebug --stacktrace
+
+      - name: Verify APK and write summary
+        id: verify_apk
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected APK not found at ${APK_PATH}"
+            exit 1
+          fi
+          APK_SIZE="$(ls -lh "$APK_PATH" | awk '{print $5}')"
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          echo "Built APK: ${APK_PATH} (${APK_SIZE})"
+          echo "SHA-256: ${APK_SHA256}"
+          {
+            echo "## RIFT ARENA — Debug APK Build"
+            echo ""
+            echo "- **APK**: \`${APK_PATH}\` (${APK_SIZE})"
+            echo "- **SHA-256**: \`${APK_SHA256}\`"
+            echo "- **GitHub Secrets required (Debug APK)**: None (0)"
+            echo "- **Note for TikTok / public sharing**: GitHub Actions Artifacts require signing in to GitHub and expire after 30 days. For a public direct download link, upload the downloaded APK to **GitHub Releases**."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: RIFT-ARENA-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.find_project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-# Release APK (optional later — requires signing secrets):
-# Only needed if you add a release build job running ./gradlew :app:assembleRelease:
-#   - RELEASE_KEYSTORE_BASE64  (decoded to my-upload-key.jks -> KEYSTORE_PATH)
+# Optional future Release APK signing secrets (NOT required for Debug APK above):
+# If you later add a release build job running :app:assembleRelease, configure:
+#   - RELEASE_KEYSTORE_BASE64  (decode to my-upload-key.jks and export KEYSTORE_PATH)
 #   - STORE_PASSWORD
 #   - KEY_PASSWORD
-# The Debug APK build above requires ZERO GitHub Secrets.
+# keyAlias in app/build.gradle.kts is "upload".
