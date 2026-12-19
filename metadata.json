@@ -1,0 +1,6 @@
+{
+  "name": "RIFT ARENA",
+  "description": "ساحة القتال الواقعية — لعبة تصويب جماعية بالواقع المعزز للغرف الخاصة والأصدقاء فقط",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

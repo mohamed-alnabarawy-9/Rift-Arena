@@ -1,0 +1,680 @@
+package com.example.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.AmmoCrate
+import com.example.data.model.FriendEntry
+import com.example.data.model.GameMode
+import com.example.data.model.GameRoom
+import com.example.data.model.GameSettings
+import com.example.data.model.GlooWall
+import com.example.data.model.Invite
+import com.example.data.model.MatchEvent
+import com.example.data.model.MatchHistoryEntry
+import com.example.data.model.MovementMode
+import com.example.data.model.PlayerCard
+import com.example.data.model.RoomChatMessage
+import com.example.data.model.RoomPlayer
+import com.example.data.model.RoomStatus
+import com.example.data.model.TeamFormation
+import com.example.data.model.TeamSide
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.model.WeaponsCatalog
+import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.BattleRepository
+import com.example.data.repository.GameRulesMath
+import com.example.data.repository.UsernameTakenException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+    HOME,
+    MODE_SELECT,
+    CREATE_ROOM,
+    JOIN_ROOM,
+    ROOM_LOBBY,
+    AR_BATTLE,
+    WEAPONS,
+    FRIENDS,
+    INVITES,
+    PROFILE,
+    STATS,
+    SETTINGS,
+    UPDATES
+}
+
+class BattleViewModel(
+    private val repository: BattleRepository,
+    private val settingsRepository: SettingsRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    private val _currentScreen = MutableStateFlow(AppScreen.HOME)
+    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _selectedMode = MutableStateFlow(GameMode.TEAM_BATTLE)
+    val selectedMode: StateFlow<GameMode> = _selectedMode.asStateFlow()
+
+    private val _selectedFormation = MutableStateFlow(TeamFormation.ONE_V_ONE)
+    val selectedFormation: StateFlow<TeamFormation> = _selectedFormation.asStateFlow()
+
+    private val _selectedRoundMinutes = MutableStateFlow(3)
+    val selectedRoundMinutes: StateFlow<Int> = _selectedRoundMinutes.asStateFlow()
+
+    private val _selectedTotalRounds = MutableStateFlow(4)
+    val selectedTotalRounds: StateFlow<Int> = _selectedTotalRounds.asStateFlow()
+
+    private val _bannerMessage = MutableStateFlow<String?>(null)
+    val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+
+    private val _usernameError = MutableStateFlow<String?>(null)
+    val usernameError: StateFlow<String?> = _usernameError.asStateFlow()
+
+    private val _searchResult = MutableStateFlow<PlayerCard?>(null)
+    val searchResult: StateFlow<PlayerCard?> = _searchResult.asStateFlow()
+
+    private val _searchFeedback = MutableStateFlow<String?>(null)
+    val searchFeedback: StateFlow<String?> = _searchFeedback.asStateFlow()
+
+    private val _activeRoomCode = MutableStateFlow<String?>(null)
+    val activeRoomCode: StateFlow<String?> = _activeRoomCode.asStateFlow()
+
+    private val _activeRoom = MutableStateFlow<GameRoom?>(null)
+    val activeRoom: StateFlow<GameRoom?> = _activeRoom.asStateFlow()
+
+    private val _roomPlayers = MutableStateFlow<List<RoomPlayer>>(emptyList())
+    val roomPlayers: StateFlow<List<RoomPlayer>> = _roomPlayers.asStateFlow()
+
+    private val _glooWalls = MutableStateFlow<List<GlooWall>>(emptyList())
+    val glooWalls: StateFlow<List<GlooWall>> = _glooWalls.asStateFlow()
+
+    private val _ammoCrates = MutableStateFlow<List<AmmoCrate>>(emptyList())
+    val ammoCrates: StateFlow<List<AmmoCrate>> = _ammoCrates.asStateFlow()
+
+    private val _matchEvents = MutableStateFlow<List<MatchEvent>>(emptyList())
+    val matchEvents: StateFlow<List<MatchEvent>> = _matchEvents.asStateFlow()
+
+    private val _chatMessages = MutableStateFlow<List<RoomChatMessage>>(emptyList())
+    val chatMessages: StateFlow<List<RoomChatMessage>> = _chatMessages.asStateFlow()
+
+    private val _friendStatuses = MutableStateFlow<Map<String, String>>(emptyMap())
+    val friendStatuses: StateFlow<Map<String, String>> = _friendStatuses.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private var roomListenersJob: Job? = null
+    private var pauseFinalizeJob: Job? = null
+
+    val settings: StateFlow<GameSettings> = settingsRepository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GameSettings())
+
+    val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
+        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+        .catch { error -> emitOrRethrow(error)?.let { emit(UiState.Error(it)) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val friendsState: StateFlow<UiState<List<FriendEntry>>> = repository.observeFriends(currentUserId)
+        .map<List<FriendEntry>, UiState<List<FriendEntry>>> { UiState.Success(it) }
+        .catch { error -> emitOrRethrow(error)?.let { emit(UiState.Error(it)) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val invitesState: StateFlow<UiState<List<Invite>>> = repository.observeIncomingInvites(currentUserId)
+        .map<List<Invite>, UiState<List<Invite>>> { UiState.Success(it) }
+        .catch { error -> emitOrRethrow(error)?.let { emit(UiState.Error(it)) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val matchHistoryState: StateFlow<UiState<List<MatchHistoryEntry>>> = repository.observeMatchHistory(currentUserId)
+        .map<List<MatchHistoryEntry>, UiState<List<MatchHistoryEntry>>> { UiState.Success(it) }
+        .catch { error -> emitOrRethrow(error)?.let { emit(UiState.Error(it)) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val myRoomsState: StateFlow<UiState<List<GameRoom>>> = repository.observeMyRooms(currentUserId)
+        .map<List<GameRoom>, UiState<List<GameRoom>>> { UiState.Success(it) }
+        .catch { error -> emitOrRethrow(error)?.let { emit(UiState.Error(it)) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private fun emitOrRethrow(error: Throwable): String? {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        return (firestoreError ?: error).localizedMessage ?: "حدث خطأ في الاتصال بالخادم"
+    }
+
+    fun navigate(screen: AppScreen) {
+        _currentScreen.value = screen
+    }
+
+    fun navigateBack() {
+        when (_currentScreen.value) {
+            AppScreen.HOME -> Unit
+            AppScreen.AR_BATTLE -> _currentScreen.value = AppScreen.ROOM_LOBBY
+            AppScreen.ROOM_LOBBY -> _currentScreen.value = AppScreen.HOME
+            else -> _currentScreen.value = AppScreen.HOME
+        }
+    }
+
+    fun clearBanner() {
+        _bannerMessage.value = null
+    }
+
+    fun showBanner(message: String) {
+        _bannerMessage.value = message
+    }
+
+    fun setMatchConfig(
+        mode: GameMode? = null,
+        formation: TeamFormation? = null,
+        roundMinutes: Int? = null,
+        totalRounds: Int? = null
+    ) {
+        mode?.let {
+            _selectedMode.value = it
+            if (_selectedFormation.value.mode != it) {
+                _selectedFormation.value = if (it == GameMode.TEAM_BATTLE) TeamFormation.ONE_V_ONE else TeamFormation.BR_SOLO
+            }
+        }
+        formation?.let { _selectedFormation.value = it }
+        roundMinutes?.let { _selectedRoundMinutes.value = it }
+        totalRounds?.let { _selectedTotalRounds.value = it }
+    }
+
+    fun updateSettings(transform: (GameSettings) -> GameSettings) {
+        viewModelScope.launch { settingsRepository.updateSettings(transform) }
+    }
+
+    // -------------------- Account Registration & Customization --------------------
+
+    fun registerProfile(
+        username: String,
+        avatarId: String,
+        frameId: String,
+        nameColorHex: String,
+        movementMode: MovementMode
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _usernameError.value = null
+            val res = repository.registerUniqueProfile(username, avatarId, frameId, nameColorHex, movementMode)
+            _isBusy.value = false
+            res.onSuccess {
+                updateSettings { it.copy(movementMode = movementMode) }
+                _bannerMessage.value = "تم تسجيل حسابك بنجاح وحجز الاسم الفريد"
+            }.onFailure { err ->
+                if (err is UsernameTakenException) {
+                    _usernameError.value = err.message
+                } else {
+                    _usernameError.value = err.localizedMessage ?: "تعذر إنشاء الحساب"
+                }
+            }
+        }
+    }
+
+    fun clearUsernameError() {
+        _usernameError.value = null
+    }
+
+    fun saveCustomization(
+        avatarId: String,
+        frameId: String,
+        nameColorHex: String,
+        movementMode: MovementMode
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateCustomization(avatarId, frameId, nameColorHex, movementMode)
+            _isBusy.value = false
+            res.onSuccess {
+                updateSettings { it.copy(movementMode = movementMode) }
+                _bannerMessage.value = "تم حفظ التخصيصات على الخادم"
+            }.onFailure {
+                _bannerMessage.value = "تعذر حفظ التخصيصات: ${it.localizedMessage}"
+            }
+        }
+    }
+
+    fun equipWeapons(primaryId: String, secondaryId: String) {
+        viewModelScope.launch {
+            val res = repository.updateLoadout(primaryId, secondaryId)
+            res.onSuccess { _bannerMessage.value = "تم حفظ تجهيز الأسلحة" }
+                .onFailure { _bannerMessage.value = "تعذر تحديث الأسلحة" }
+        }
+    }
+
+    // -------------------- Friends & Invites --------------------
+
+    fun searchFriend(username: String) {
+        viewModelScope.launch {
+            _searchFeedback.value = null
+            _searchResult.value = null
+            val res = repository.findPlayerByUsername(username)
+            res.onSuccess { card ->
+                if (card == null) {
+                    _searchFeedback.value = "لا يوجد لاعب مسجل بهذا الاسم"
+                } else if (card.userId == currentUserId) {
+                    _searchFeedback.value = "هذا هو حسابك الحالي"
+                } else {
+                    _searchResult.value = card
+                }
+            }.onFailure {
+                _searchFeedback.value = "تعذر البحث حاليًا"
+            }
+        }
+    }
+
+    fun sendFriendRequest(sender: UserProfile, targetUid: String) {
+        viewModelScope.launch {
+            val res = repository.sendFriendRequest(sender, targetUid)
+            res.onSuccess {
+                _bannerMessage.value = "تم إرسال طلب الصداقة"
+                _searchResult.value = null
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "تعذر إرسال طلب الصداقة"
+            }
+        }
+    }
+
+    fun sendRoomInvite(sender: UserProfile, friendUid: String) {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch {
+            repository.sendRoomInvite(sender, friendUid, room)
+                .onSuccess { _bannerMessage.value = "تم إرسال دعوة الغرفة بنجاح" }
+                .onFailure { _bannerMessage.value = "تعذر إرسال الدعوة" }
+        }
+    }
+
+    fun respondInvite(invite: Invite, accept: Boolean, myProfile: UserProfile, lat: Double, lng: Double) {
+        viewModelScope.launch {
+            repository.respondToInvite(invite, accept, myProfile)
+                .onSuccess {
+                    if (accept && invite.type == "ROOM_INVITE" && invite.roomCode.isNotBlank()) {
+                        joinRoom(invite.roomCode, myProfile, lat, lng)
+                    } else {
+                        _bannerMessage.value = if (accept) "تم قبول الطلب" else "تم رفض الطلب"
+                    }
+                }
+        }
+    }
+
+    fun removeFriend(friendUid: String) {
+        viewModelScope.launch {
+            repository.removeFriend(friendUid)
+                .onSuccess { _bannerMessage.value = "تم حذف الصديق" }
+        }
+    }
+
+    fun refreshFriendStatuses(friendUids: List<String>) {
+        if (friendUids.isEmpty()) return
+        viewModelScope.launch {
+            _friendStatuses.value = repository.fetchFriendStatuses(friendUids)
+        }
+    }
+
+    // -------------------- Private Rooms & Real-Arena Gating --------------------
+
+    fun createRoom(
+        host: UserProfile,
+        roomName: String,
+        arenaLat: Double,
+        arenaLng: Double,
+        radiusMeters: Double
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createRoom(
+                host = host,
+                roomName = roomName,
+                mode = _selectedMode.value,
+                formation = _selectedFormation.value,
+                roundDurationMinutes = _selectedRoundMinutes.value,
+                totalRounds = _selectedTotalRounds.value,
+                arenaLat = arenaLat,
+                arenaLng = arenaLng,
+                arenaRadiusMeters = radiusMeters
+            )
+            _isBusy.value = false
+            res.onSuccess { code ->
+                attachRoom(code)
+                _currentScreen.value = AppScreen.ROOM_LOBBY
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "تعذر إنشاء الغرفة"
+            }
+        }
+    }
+
+    fun joinRoom(roomCode: String, profile: UserProfile, lat: Double, lng: Double) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.joinRoom(roomCode, profile, lat, lng)
+            _isBusy.value = false
+            res.onSuccess { room ->
+                attachRoom(room.roomCode)
+                _currentScreen.value = if (room.status == RoomStatus.ACTIVE.wireValue) {
+                    AppScreen.AR_BATTLE
+                } else {
+                    AppScreen.ROOM_LOBBY
+                }
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "تعذر الانضمام إلى الغرفة"
+            }
+        }
+    }
+
+    private fun attachRoom(roomCode: String) {
+        if (_activeRoomCode.value == roomCode && roomListenersJob?.isActive == true) return
+        roomListenersJob?.cancel()
+        _activeRoomCode.value = roomCode
+        roomListenersJob = viewModelScope.launch {
+            launch {
+                repository.observeRoom(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { room ->
+                        _activeRoom.value = room
+                        if (room?.status == RoomStatus.ACTIVE.wireValue &&
+                            _currentScreen.value == AppScreen.ROOM_LOBBY
+                        ) {
+                            _currentScreen.value = AppScreen.AR_BATTLE
+                        }
+                        if (room?.status == RoomStatus.COUNTDOWN_PAUSE.wireValue &&
+                            room.hostUid == currentUserId &&
+                            pauseFinalizeJob?.isActive != true
+                        ) {
+                            pauseFinalizeJob = launch {
+                                val wait = (room.pauseCountdownEndsAtMillis - System.currentTimeMillis()).coerceIn(200L, 2500L)
+                                delay(wait)
+                                repository.finalizeGlobalPause(roomCode)
+                            }
+                        }
+                    }
+            }
+            launch {
+                repository.observeRoomPlayers(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { _roomPlayers.value = it }
+            }
+            launch {
+                repository.observeGlooWalls(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { walls ->
+                        val now = System.currentTimeMillis()
+                        _glooWalls.value = walls.filter { it.expiresAtMillis > now || it.expiresAtMillis == 0L }
+                    }
+            }
+            launch {
+                repository.observeAmmoCrates(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { _ammoCrates.value = it }
+            }
+            launch {
+                repository.observeMatchEvents(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { _matchEvents.value = it }
+            }
+            launch {
+                repository.observeChatMessages(roomCode)
+                    .catch { emitOrRethrow(it) }
+                    .collect { _chatMessages.value = it }
+            }
+        }
+    }
+
+    fun leaveRoom() {
+        roomListenersJob?.cancel()
+        pauseFinalizeJob?.cancel()
+        _activeRoomCode.value = null
+        _activeRoom.value = null
+        _roomPlayers.value = emptyList()
+        _glooWalls.value = emptyList()
+        _ammoCrates.value = emptyList()
+        _matchEvents.value = emptyList()
+        _chatMessages.value = emptyList()
+        _currentScreen.value = AppScreen.HOME
+    }
+
+    fun toggleReady(ready: Boolean) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch { repository.toggleReady(code, ready) }
+    }
+
+    fun assignTeam(targetUid: String, team: TeamSide) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch { repository.assignTeam(code, targetUid, team) }
+    }
+
+    fun calibrateArena(lat: Double, lng: Double, radiusMeters: Double, anchorCode: String) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.calibrateArena(code, lat, lng, radiusMeters, anchorCode)
+                .onSuccess { _bannerMessage.value = "تمت معايرة الساحة وتثبيت المرجع المكاني" }
+                .onFailure { _bannerMessage.value = "تعذر معايرة الساحة" }
+        }
+    }
+
+    fun getStartBlockReason(room: GameRoom, players: List<RoomPlayer>): String? =
+        GameRulesMath.validateMatchStart(
+            arenaCalibrated = room.arenaCalibrated,
+            playerCount = players.size,
+            allPlayersReady = players.all { it.ready },
+            allPlayersInSafeArena = players.all { it.inSafeArena }
+        )
+
+    fun startMatch() {
+        val room = _activeRoom.value ?: return
+        val players = _roomPlayers.value
+        val blockReason = getStartBlockReason(room, players)
+        if (blockReason != null) {
+            _bannerMessage.value = blockReason
+            return
+        }
+        viewModelScope.launch {
+            repository.startMatch(room, players)
+                .onSuccess { _currentScreen.value = AppScreen.AR_BATTLE }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "تعذر بدء المباراة" }
+        }
+    }
+
+    // -------------------- Active AR Combat Actions --------------------
+
+    fun syncLocationInArena(lat: Double, lng: Double) {
+        val room = _activeRoom.value ?: return
+        val dist = if (room.arenaLat == 0.0 && room.arenaLng == 0.0) 0.0
+        else GameRulesMath.haversineDistanceMeters(lat, lng, room.arenaLat, room.arenaLng)
+        val inside = dist <= room.arenaRadiusMeters
+        viewModelScope.launch {
+            repository.updateMyCombatState(
+                room.roomCode,
+                mapOf(
+                    "lat" to lat,
+                    "lng" to lng,
+                    "distanceFromCenterMeters" to dist,
+                    "inSafeArena" to inside
+                )
+            )
+        }
+    }
+
+    fun switchWeaponSlot(slot: Long) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.updateMyCombatState(code, mapOf("activeWeaponSlot" to slot))
+        }
+    }
+
+    fun fireActiveWeapon(
+        myPlayer: RoomPlayer,
+        targetPlayer: RoomPlayer?,
+        onOutOfAmmo: () -> Unit,
+        onHitConfirmed: (Int, Boolean) -> Unit
+    ) {
+        val room = _activeRoom.value ?: return
+        if (room.status != RoomStatus.ACTIVE.wireValue || !myPlayer.alive) return
+
+        val slot = myPlayer.activeWeaponSlot.toInt()
+        if (slot == 3) {
+            throwKnife(myPlayer, targetPlayer, onHitConfirmed)
+            return
+        }
+
+        val weaponSpec = if (slot == 1) WeaponsCatalog.byId(myPlayer.primaryWeaponId)
+        else WeaponsCatalog.byId(myPlayer.secondaryWeaponId)
+        val currentMag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
+        val currentReserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
+
+        if (currentMag <= 0) {
+            val otherMag = (if (slot == 1) myPlayer.secondaryMagAmmo else myPlayer.primaryMagAmmo).toInt()
+            val otherRes = (if (slot == 1) myPlayer.secondaryReserveAmmo else myPlayer.primaryReserveAmmo).toInt()
+            if (currentReserve <= 0 && otherMag <= 0 && otherRes <= 0) {
+                switchWeaponSlot(3L)
+            }
+            onOutOfAmmo()
+            return
+        }
+
+        val shotCost = minOf(weaponSpec.burstCount, currentMag)
+        val newMag = (currentMag - shotCost).coerceAtLeast(0)
+        val fieldKey = if (slot == 1) "primaryMagAmmo" else "secondaryMagAmmo"
+        val autoSwitch = GameRulesMath.shouldAutoSwitchToKnife(
+            primaryMag = if (slot == 1) newMag else myPlayer.primaryMagAmmo.toInt(),
+            primaryReserve = myPlayer.primaryReserveAmmo.toInt(),
+            secondaryMag = if (slot == 2) newMag else myPlayer.secondaryMagAmmo.toInt(),
+            secondaryReserve = myPlayer.secondaryReserveAmmo.toInt()
+        )
+
+        viewModelScope.launch {
+            val updateMap = mutableMapOf<String, Any>(fieldKey to newMag.toLong())
+            if (autoSwitch) updateMap["activeWeaponSlot"] = 3L
+            repository.updateMyCombatState(room.roomCode, updateMap)
+
+            if (targetPlayer != null && targetPlayer.alive && targetPlayer.playerUid != myPlayer.playerUid) {
+                val totalDmg = weaponSpec.damage * shotCost
+                repository.applyHitDamage(room.roomCode, myPlayer, targetPlayer, totalDmg, room.currentRound)
+                    .onSuccess { eliminated -> onHitConfirmed(totalDmg, eliminated) }
+            }
+        }
+    }
+
+    private fun throwKnife(
+        myPlayer: RoomPlayer,
+        targetPlayer: RoomPlayer?,
+        onHitConfirmed: (Int, Boolean) -> Unit
+    ) {
+        val room = _activeRoom.value ?: return
+        if (myPlayer.knivesLeft <= 0) return
+        val nextKnives = (myPlayer.knivesLeft - 1L).coerceAtLeast(0L)
+        viewModelScope.launch {
+            repository.updateMyCombatState(room.roomCode, mapOf("knivesLeft" to nextKnives))
+            repository.logEvent(room.roomCode, currentUserId, myPlayer.username, targetPlayer?.playerUid ?: "", "KNIFE", 1L, room.currentRound)
+            if (targetPlayer != null && targetPlayer.alive && targetPlayer.playerUid != myPlayer.playerUid) {
+                repository.applyHitDamage(room.roomCode, myPlayer, targetPlayer, WeaponsCatalog.KNIFE_DAMAGE, room.currentRound)
+                    .onSuccess { eliminated -> onHitConfirmed(WeaponsCatalog.KNIFE_DAMAGE, eliminated) }
+            }
+        }
+    }
+
+    fun reloadActiveWeapon(myPlayer: RoomPlayer) {
+        val room = _activeRoom.value ?: return
+        val slot = myPlayer.activeWeaponSlot.toInt()
+        if (slot != 1 && slot != 2) return
+        val spec = WeaponsCatalog.byId(if (slot == 1) myPlayer.primaryWeaponId else myPlayer.secondaryWeaponId)
+        val mag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
+        val reserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
+        if (reserve <= 0 || mag >= spec.magSize) return
+
+        val (newMag, newReserve) = GameRulesMath.calculateReload(mag, spec.magSize, reserve)
+        val updates = if (slot == 1) {
+            mapOf("primaryMagAmmo" to newMag.toLong(), "primaryReserveAmmo" to newReserve.toLong())
+        } else {
+            mapOf("secondaryMagAmmo" to newMag.toLong(), "secondaryReserveAmmo" to newReserve.toLong())
+        }
+        viewModelScope.launch {
+            repository.updateMyCombatState(room.roomCode, updates)
+            repository.logEvent(room.roomCode, currentUserId, myPlayer.username, "", "RELOAD", newMag.toLong(), room.currentRound)
+        }
+    }
+
+    fun deployGlooWall(myPlayer: RoomPlayer, headingDeg: Double) {
+        val room = _activeRoom.value ?: return
+        if (room.status != RoomStatus.ACTIVE.wireValue) return
+        if (myPlayer.glooWallsLeft <= 0) {
+            _bannerMessage.value = "استخدمت جدارَي الثلج المتاحَين في هذه الجولة"
+            return
+        }
+        viewModelScope.launch {
+            repository.deployGlooWall(room.roomCode, myPlayer, headingDeg, room.currentRound)
+        }
+    }
+
+    fun claimAmmoCrate(crate: AmmoCrate, myPlayer: RoomPlayer) {
+        val room = _activeRoom.value ?: return
+        if (crate.claimed) return
+        viewModelScope.launch {
+            repository.claimAmmoCrate(room.roomCode, crate, myPlayer, room.currentRound)
+                .onSuccess { _bannerMessage.value = "تم التقاط ذخيرة (+${crate.amount})" }
+        }
+    }
+
+    fun toggleVoiceMute(muted: Boolean) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.updateMyCombatState(code, mapOf("voiceMuted" to muted, "speaking" to false))
+        }
+    }
+
+    fun updateMicSpeaking(speaking: Boolean) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.updateMyCombatState(code, mapOf("speaking" to speaking))
+        }
+    }
+
+    fun sendChatMessage(sender: UserProfile, text: String) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.sendChatMessage(code, sender, text)
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+        }
+    }
+
+    fun requestGlobalPause(myPlayer: RoomPlayer) {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch {
+            repository.requestGlobalPause(room, myPlayer)
+                .onFailure { _bannerMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun triggerEmergencyStop(myPlayer: RoomPlayer) {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch { repository.triggerEmergencyStop(room, myPlayer) }
+    }
+
+    fun resumeMatch() {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch { repository.resumeMatch(room) }
+    }
+
+    fun advanceRoundOrFinish(alphaWon: Boolean, myPlayer: RoomPlayer) {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch {
+            repository.finishRoundOrMatch(room, alphaWon, myPlayer, _roomPlayers.value)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        roomListenersJob?.cancel()
+        pauseFinalizeJob?.cancel()
+    }
+}

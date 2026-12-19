@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">RIFT ARENA</string>
+    <string name="app_name_ar">ساحة القتال الواقعية</string>
+    <string name="app_tagline">ساحة القتال الواقعية • غرف خاصة وأصدقاء فقط</string>
+    <string name="error_username_taken">تعذر استخدام هذا الاسم، يوجد لاعب آخر يستخدمه. يرجى اختيار اسم آخر</string>
+    <string name="locked_future_update">مغلق — انتظر التحديث الجديد عام 2027</string>
+    <string name="sign_in_with_google">تسجيل الدخول عبر Google</string>
+    <string name="auth_limitation_note">ملاحظة تقنية: تعتمد بيئة الخادم الحالية على Google Sign-In كمزوّد مصادقة إلزامي. دعم اسم المستخدم وكلمة المرور المستقل يتطلب تفعيل Email/Password من Firebase Console.</string>
+    <string name="ar_camera_live_indicator">الكاميرا مباشرة • AR نشط</string>
+    <string name="arcore_unsupported_notice">جهازك لا يدعم ARCore الكامل — تم تفعيل وضع الكاميرا المباشرة مع مستشعرات الحركة</string>
+    <string name="location_permission_needed">يلزم إذن الموقع للتحقق من وجود جميع اللاعبين داخل نفس الساحة الآمنة</string>
+    <string name="camera_permission_needed">يلزم إذن الكاميرا الخلفية لعرض ساحة اللعب الحقيقية</string>
+    <string name="mic_permission_needed">إذن الميكروفون اختياري لتفعيل المؤشر المحلي فقط (الشات الكتابي يعمل دائمًا بدونه)</string>
+    <string name="mic_local_only_notice">مفعّل محليًا فقط — لا يوجد بث صوتي بين اللاعبين حاليًا</string>
+    <string name="room_chat_title">شات الغرفة</string>
+    <string name="room_chat_hint">اكتب رسالة لأعضاء الغرفة...</string>
+    <string name="pause_global_active">تم إيقاف المباراة مؤقتًا لدى جميع اللاعبين</string>
+    <string name="emergency_stop_active">توقف طوارئ فوري — يرجى التأكد من سلامة المكان</string>
+    <string name="arena_out_of_bounds">تحذير: خرجت من حدود الساحة الآمنة!</string>
+    <string name="no_ammo_notice">نفدت الذخيرة — تم التحويل للسكين الافتراضية</string>
+    <string name="player_eliminated">تم خروجك من الجولة الحالية</string>
+</resources>

@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Global unique username reservation mapped to a player UID.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "displayName", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated player account profile, loadout, and cumulative stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameKey": { "type": "string" },
+        "avatarId": { "type": "string" },
+        "frameId": { "type": "string" },
+        "nameColorHex": { "type": "string" },
+        "level": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "totalMatches": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "roundsPlayed": { "type": "integer" },
+        "performancePoints": { "type": "integer" },
+        "bestScore": { "type": "integer" },
+        "primaryWeaponId": { "type": "string" },
+        "secondaryWeaponId": { "type": "string" },
+        "movementMode": { "type": "string", "enum": ["REAL_MOVEMENT", "VIRTUAL_MOVEMENT"] },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "usernameKey", "avatarId", "frameId", "nameColorHex", "level", "createdAt", "updatedAt"]
+    },
+    "PlayerCard": {
+      "title": "PlayerCard",
+      "description": "Non-PII public player badge discoverable by friends and private room members.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameKey": { "type": "string" },
+        "avatarId": { "type": "string" },
+        "frameId": { "type": "string" },
+        "nameColorHex": { "type": "string" },
+        "level": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "usernameKey", "avatarId", "level", "createdAt", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Friend relationship scoped under each player.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string" },
+        "friendUsername": { "type": "string" },
+        "friendAvatarId": { "type": "string" },
+        "friendLevel": { "type": "integer" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "friendUsername", "status", "createdAt", "updatedAt"]
+    },
+    "MatchHistoryEntry": {
+      "title": "MatchHistoryEntry",
+      "description": "Completed match summary stored per player.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "mode": { "type": "string" },
+        "formation": { "type": "string" },
+        "won": { "type": "boolean" },
+        "roundsWon": { "type": "integer" },
+        "roundsLost": { "type": "integer" },
+        "score": { "type": "integer" },
+        "eliminations": { "type": "integer" },
+        "damageDealt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "mode", "formation", "won", "score", "createdAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Friend requests and private room invitations between authenticated players.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromAvatarId": { "type": "string" },
+        "toUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["FRIEND_REQUEST", "ROOM_INVITE"] },
+        "roomCode": { "type": "string" },
+        "roomName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromUsername", "toUid", "type", "status", "createdAt", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Private-only AR multiplayer room with safe arena geofence, shared QR anchor, pause state, and rounds.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "name": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "mode": { "type": "string", "enum": ["TEAM_BATTLE", "BATTLE_ROYALE"] },
+        "formation": { "type": "string" },
+        "maxPlayers": { "type": "integer" },
+        "roundDurationMinutes": { "type": "integer" },
+        "totalRounds": { "type": "integer" },
+        "currentRound": { "type": "integer" },
+        "roundEndsAtMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["LOBBY", "CALIBRATING", "COUNTDOWN_PAUSE", "PAUSED", "EMERGENCY_STOP", "ACTIVE", "ROUND_END", "FINISHED"] },
+        "arenaLat": { "type": "number" },
+        "arenaLng": { "type": "number" },
+        "arenaRadiusMeters": { "type": "number" },
+        "arenaAnchorCode": { "type": "string" },
+        "arenaCalibrated": { "type": "boolean" },
+        "teamAlphaScore": { "type": "integer" },
+        "teamBravoScore": { "type": "integer" },
+        "winnerLabel": { "type": "string" },
+        "pauseRequestedBy": { "type": "string" },
+        "pauseRequestedByName": { "type": "string" },
+        "pauseCountdownEndsAtMillis": { "type": "integer" },
+        "pauseCooldownEndsAtMillis": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "name", "hostUid", "mode", "formation", "maxPlayers", "roundDurationMinutes", "totalRounds", "currentRound", "status", "memberUids", "createdAt", "updatedAt"]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Real-time participant combat, weapon, HP, voice level, and geofence state.",
+      "type": "object",
+      "properties": {
+        "playerUid": { "type": "string" },
+        "roomHostUid": { "type": "string" },
+        "username": { "type": "string" },
+        "avatarId": { "type": "string" },
+        "team": { "type": "string", "enum": ["ALPHA", "BRAVO", "SOLO"] },
+        "ready": { "type": "boolean" },
+        "connected": { "type": "boolean" },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "alive": { "type": "boolean" },
+        "primaryWeaponId": { "type": "string" },
+        "secondaryWeaponId": { "type": "string" },
+        "activeWeaponSlot": { "type": "integer" },
+        "primaryMagAmmo": { "type": "integer" },
+        "primaryReserveAmmo": { "type": "integer" },
+        "secondaryMagAmmo": { "type": "integer" },
+        "secondaryReserveAmmo": { "type": "integer" },
+        "knivesLeft": { "type": "integer" },
+        "glooWallsLeft": { "type": "integer" },
+        "movementMode": { "type": "string" },
+        "inSafeArena": { "type": "boolean" },
+        "distanceFromCenterMeters": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "eliminations": { "type": "integer" },
+        "damageDealt": { "type": "integer" },
+        "voiceMuted": { "type": "boolean" },
+        "speaking": { "type": "boolean" },
+        "lastHitDamage": { "type": "integer" },
+        "lastHitAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playerUid", "roomHostUid", "username", "team", "hp", "maxHp", "alive", "knivesLeft", "glooWallsLeft", "createdAt", "updatedAt"]
+    },
+    "GlooWall": {
+      "title": "GlooWall",
+      "description": "Synchronized virtual protective wall anchored to real floor.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "roundNumber": { "type": "integer" },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "posZ": { "type": "number" },
+        "headingDeg": { "type": "number" },
+        "distanceMeters": { "type": "number" },
+        "hp": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerName", "roundNumber", "hp", "expiresAtMillis", "createdAt"]
+    },
+    "MatchEvent": {
+      "title": "MatchEvent",
+      "description": "Immutable event log for combat hits, pauses, and deduplication.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "type": { "type": "string" },
+        "value": { "type": "integer" },
+        "roundNumber": { "type": "integer" },
+        "eventTimeMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "type", "roundNumber", "createdAt"]
+    },
+    "AmmoCrate": {
+      "title": "AmmoCrate",
+      "description": "Safe-zone virtual ammo pickup box.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "angleDeg": { "type": "number" },
+        "distanceMeters": { "type": "number" },
+        "amount": { "type": "integer" },
+        "claimed": { "type": "boolean" },
+        "claimedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "amount", "claimed", "createdAt", "updatedAt"]
+    },
+    "RoomChatMessage": {
+      "title": "RoomChatMessage",
+      "description": "Text chat message visible strictly to members of a private room.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderAvatarId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{nameKey}": { "schema": { "$ref": "#/entities/UsernameClaim" }, "description": "Unique username reservation registry." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner-isolated player account profile and stats." },
+    "/player_cards/{userId}": { "schema": { "$ref": "#/entities/PlayerCard" }, "description": "Public non-PII player badge." },
+    "/users/{userId}/friends/{friendId}": { "schema": { "$ref": "#/entities/FriendEntry" }, "description": "Player's friends list." },
+    "/users/{userId}/match_history/{matchId}": { "schema": { "$ref": "#/entities/MatchHistoryEntry" }, "description": "Player's past match records." },
+    "/invites/{inviteId}": { "schema": { "$ref": "#/entities/Invite" }, "description": "Friend requests and private room invitations." },
+    "/rooms/{roomId}": { "schema": { "$ref": "#/entities/GameRoom" }, "description": "Private-only AR rooms." },
+    "/rooms/{roomId}/players/{playerUid}": { "schema": { "$ref": "#/entities/RoomPlayer" }, "description": "Synced player state in private room." },
+    "/rooms/{roomId}/gloo_walls/{wallId}": { "schema": { "$ref": "#/entities/GlooWall" }, "description": "Synced virtual gloo walls." },
+    "/rooms/{roomId}/events/{eventId}": { "schema": { "$ref": "#/entities/MatchEvent" }, "description": "Immutable match event log." },
+    "/rooms/{roomId}/ammo_crates/{crateId}": { "schema": { "$ref": "#/entities/AmmoCrate" }, "description": "Synced safe-zone ammo crates." },
+    "/rooms/{roomId}/chat_messages/{messageId}": { "schema": { "$ref": "#/entities/RoomChatMessage" }, "description": "Private room text chat messages restricted to room members." }
+  }
+}
