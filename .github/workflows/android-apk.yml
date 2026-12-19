@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: rift-arena-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-debug-apk:
+    name: Build & Test RIFT ARENA (Debug APK)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -44,7 +49,7 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Cache Robolectric runtime jars
+      - name: Cache Robolectric API 36 runtime jars
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
@@ -71,7 +76,7 @@ jobs:
             echo "Using sdkmanager: ${SDKMANAGER}"
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
             if [ -n "$SDK_ROOT" ] && [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
-              echo "Installing Android SDK platform 37.0 and build-tools 37.0.0..."
+              echo "Installing platforms;android-37.0 and build-tools;37.0.0..."
               "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" || echo "::warning::sdkmanager could not pre-install android-37.0; Gradle/AGP will attempt auto-download."
             fi
           else
@@ -85,13 +90,82 @@ jobs:
             ls -la "$SDK_ROOT/build-tools" 2>/dev/null || true
           fi
 
+      - name: Restore and validate Firebase config
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -f "app/google-services.json" ]; then
+            echo "Using app/google-services.json from repository."
+          elif [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            echo "GOOGLE_SERVICES_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
+          elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "GOOGLE_SERVICES_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON."
+          else
+            echo "::error::Missing app/google-services.json! Add GitHub Secret GOOGLE_SERVICES_JSON (raw contents of app/google-services.json) or GOOGLE_SERVICES_JSON_BASE64, or upload the original app/google-services.json file to the repository."
+            exit 1
+          fi
+
+          python3 - <<'PYEOF'
+          import json, sys
+          path = "app/google-services.json"
+          try:
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as e:
+              print(f"::error::app/google-services.json is not valid JSON: {e}")
+              sys.exit(1)
+
+          target_pkg = "com.aistudio.arbattle.kxmrqv"
+          matched = None
+          for c in data.get("client", []):
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == target_pkg:
+                  matched = c
+                  break
+
+          if matched is None:
+              print(f"::error::app/google-services.json does not contain package '{target_pkg}'.")
+              sys.exit(1)
+
+          has_web_client = any(o.get("client_type") == 3 for o in matched.get("oauth_client", []))
+          if not has_web_client:
+              print("::warning::No Web OAuth client (client_type 3) found for package; Google Sign-In may lack default_web_client_id.")
+
+          print(f"Validated app/google-services.json for project '{data.get('project_info', {}).get('project_id')}' and package '{target_pkg}'.")
+          PYEOF
+
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            echo "::error::Missing app/src/main/res/values/firebase_applet_config.xml (defines R.string.firestore_database_id). Upload the original file from the project."
+            exit 1
+          fi
+          if ! grep -q 'name="firestore_database_id"' app/src/main/res/values/firebase_applet_config.xml; then
+            echo "::error::app/src/main/res/values/firebase_applet_config.xml does not contain firestore_database_id."
+            exit 1
+          fi
+          echo "Validated app/src/main/res/values/firebase_applet_config.xml."
+
       - name: Prepare debug signing keystore
         working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f "debug.keystore.base64" ]; then
+          if [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "DEBUG_KEYSTORE_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "Decoded debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
+          elif [ -f "debug.keystore.base64" ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64."
-          elif [ ! -f "debug.keystore" ]; then
+            echo "DEBUG_KEYSTORE_FROM_REPO_B64=true" >> "$GITHUB_ENV"
+            echo "Decoded debug.keystore from repository debug.keystore.base64."
+          elif [ -f "debug.keystore" ]; then
+            echo "Using debug.keystore from repository."
+          else
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -101,27 +175,32 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "::warning::debug.keystore.base64 not found; generated a new debug keystore. Google Sign-In requires registering its SHA-1 in Firebase Console."
+            echo "::warning::No debug.keystore.base64 or DEBUG_KEYSTORE_BASE64 secret found; generated a new debug keystore. Google Sign-In will fail until its SHA-1 is registered in Firebase Console."
           fi
 
-      - name: Verify required Firebase config files
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        run: |
-          MISSING=0
-          if [ ! -f "app/google-services.json" ]; then
-            echo "::error::Missing app/google-services.json — required for R.string.default_web_client_id, Google Sign-In, and Firestore."
-            MISSING=1
+          # Check SHA-1 match against app/google-services.json (informational warning only).
+          KS_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]' || true)"
+          if [ -n "$KS_SHA1" ] && [ -f "app/google-services.json" ]; then
+            python3 - "$KS_SHA1" <<'PYEOF'
+          import json, sys
+          ks_sha1 = sys.argv[1]
+          data = json.load(open("app/google-services.json", encoding="utf-8"))
+          target = "com.aistudio.arbattle.kxmrqv"
+          hashes = []
+          for c in data.get("client", []):
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == target:
+                  for o in c.get("oauth_client", []):
+                      h = o.get("android_info", {}).get("certificate_hash")
+                      if h:
+                          hashes.append(h.lower().replace(":", ""))
+          if hashes and ks_sha1 not in hashes:
+              print(f"::warning::debug.keystore SHA-1 ({ks_sha1}) does not match Firebase certificate_hash {hashes}. Google Sign-In requires the matching debug.keystore.base64 or DEBUG_KEYSTORE_BASE64 secret.")
+          elif hashes:
+              print(f"Verified debug.keystore SHA-1 matches app/google-services.json ({ks_sha1}).")
+          PYEOF
           fi
-          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
-            echo "::error::Missing app/src/main/res/values/firebase_applet_config.xml — required for R.string.firestore_database_id."
-            MISSING=1
-          fi
-          if [ "$MISSING" -ne 0 ]; then
-            exit 1
-          fi
-          echo "Verified app/google-services.json and app/src/main/res/values/firebase_applet_config.xml."
 
-      - name: Select Gradle runner (wrapper or system Gradle 9.3.1)
+      - name: Select Gradle runner (wrapper or Gradle 9.3.1)
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
           if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
@@ -130,17 +209,14 @@ jobs:
             echo "Using repository Gradle wrapper (./gradlew)."
           else
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
-            echo "Gradle wrapper files not present in repo; using Gradle 9.3.1 from setup-gradle."
+            echo "Gradle wrapper files not present in repository; using Gradle 9.3.1 from setup-gradle."
           fi
-          ls -la
-          echo "Checking gradle directory:"
-          ls -la gradle/ gradle/wrapper/ 2>/dev/null || true
-
-      - name: Show Java and Gradle versions
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        run: |
           java -version
-          "$GRADLE_CMD" --version
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            ./gradlew --version
+          else
+            gradle --version
+          fi
 
       - name: Run unit and Robolectric tests
         working-directory: ${{ steps.find_project.outputs.project_dir }}
@@ -163,7 +239,7 @@ jobs:
               fi
             done
           else
-            echo "No test-results XML directory found — failure occurred before test execution (e.g. SDK, dependency download, or compile error)."
+            echo "No test-results XML directory found — failure occurred before test execution."
           fi
 
       - name: Upload test reports on failure
@@ -186,7 +262,6 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Verify APK and write summary
-        id: verify_apk
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
@@ -203,8 +278,7 @@ jobs:
             echo ""
             echo "- **APK**: \`${APK_PATH}\` (${APK_SIZE})"
             echo "- **SHA-256**: \`${APK_SHA256}\`"
-            echo "- **GitHub Secrets required (Debug APK)**: None (0)"
-            echo "- **Note for TikTok / public sharing**: GitHub Actions Artifacts require signing in to GitHub and expire after 30 days. For a public direct download link, upload the downloaded APK to **GitHub Releases**."
+            echo "- **Public sharing note**: GitHub Actions Artifacts require a GitHub login and expire after 30 days. For a public link, upload the APK to **GitHub Releases**."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK artifact
@@ -215,9 +289,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Clean up restored secrets from workspace
+        if: always()
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          if [ "${GOOGLE_SERVICES_FROM_SECRET:-false}" = "true" ]; then
+            rm -f app/google-services.json
+          fi
+          if [ "${DEBUG_KEYSTORE_FROM_SECRET:-false}" = "true" ] || [ "${DEBUG_KEYSTORE_FROM_REPO_B64:-false}" = "true" ]; then
+            rm -f debug.keystore
+          fi
+
 # Optional future Release APK signing secrets (NOT required for Debug APK above):
 # If you later add a release build job running :app:assembleRelease, configure:
-#   - RELEASE_KEYSTORE_BASE64  (decode to my-upload-key.jks and export KEYSTORE_PATH)
+#   - RELEASE_KEYSTORE_BASE64  (decoded to my-upload-key.jks -> KEYSTORE_PATH)
 #   - STORE_PASSWORD
 #   - KEY_PASSWORD
 # keyAlias in app/build.gradle.kts is "upload".
