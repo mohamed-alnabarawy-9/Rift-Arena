@@ -70,14 +70,16 @@ fun handleFirestoreError(
  * matching `^[a-zA-Z0-9_\\-]+$`, guaranteeing case-insensitive global uniqueness.
  */
 object GameRulesMath {
+    const val MAX_GPS_ACCURACY_BUFFER_METERS = 40.0
+
     fun toUsernameKey(rawName: String): String {
-        val cleaned = rawName.trim().lowercase().replace(Regex("\\s+"), "_")
+        val cleaned = rawName.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), "_")
         if (cleaned.matches(Regex("^[a-z0-9_\\-]{2,30}$"))) {
             return "u_$cleaned"
         }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(cleaned.toByteArray(Charsets.UTF_8))
-        val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+        val hex = digest.joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }.take(24)
         return "h_$hex"
     }
 
@@ -111,10 +113,28 @@ object GameRulesMath {
         playerLng: Double,
         arenaLat: Double,
         arenaLng: Double,
-        radiusMeters: Double
+        radiusMeters: Double,
+        accuracyMeters: Double = 0.0
     ): Boolean {
         if (arenaLat == 0.0 && arenaLng == 0.0) return true
-        return haversineDistanceMeters(playerLat, playerLng, arenaLat, arenaLng) <= radiusMeters
+        if (playerLat == 0.0 && playerLng == 0.0) return false
+        val buffer = accuracyMeters.coerceIn(0.0, MAX_GPS_ACCURACY_BUFFER_METERS)
+        return haversineDistanceMeters(playerLat, playerLng, arenaLat, arenaLng) <= (radiusMeters + buffer)
+    }
+
+    fun isWithinArenaWithAccuracy(
+        playerLat: Double,
+        playerLng: Double,
+        arenaLat: Double,
+        arenaLng: Double,
+        radiusMeters: Double,
+        accuracyMeters: Double = 0.0
+    ): Pair<Boolean, Double> {
+        if (arenaLat == 0.0 && arenaLng == 0.0) return true to 0.0
+        if (playerLat == 0.0 && playerLng == 0.0) return false to -1.0
+        val dist = haversineDistanceMeters(playerLat, playerLng, arenaLat, arenaLng)
+        val buffer = accuracyMeters.coerceIn(0.0, MAX_GPS_ACCURACY_BUFFER_METERS)
+        return (dist <= radiusMeters + buffer) to dist
     }
 
     fun calculateRemainingHp(currentHp: Int, damage: Int): Int =
@@ -135,24 +155,30 @@ object GameRulesMath {
 
     /**
      * Validates that a private match can legally start.
+     * Supports both GPS_AR and optional CAMERA_SCAN (non-GPS) entry modes.
      * Returns null if ready, or a clear Arabic reason blocking start.
      */
     fun validateMatchStart(
         arenaCalibrated: Boolean,
         playerCount: Int,
         allPlayersReady: Boolean,
-        allPlayersInSafeArena: Boolean
+        allPlayersInSafeArena: Boolean,
+        entryMode: String = "GPS_AR"
     ): String? {
         if (playerCount < 2) {
             return "لا يمكن بدء المباراة: يلزم وجود لاعبين اثنين على الأقل داخل الغرفة الخاصة."
         }
         if (!arenaCalibrated) {
-            return "لا يمكن بدء المباراة: يجب معايرة ساحة اللعب (GPS + رمز QR) أولًا."
+            return if (entryMode == "CAMERA_SCAN") {
+                "لا يمكن بدء المباراة: يجب إتمام مسح الساحة بالكاميرا وتأكيد حدودها أولًا."
+            } else {
+                "لا يمكن بدء المباراة: يجب معايرة ساحة اللعب (GPS + رمز QR) أولًا."
+            }
         }
         if (!allPlayersReady) {
             return "لا يمكن بدء المباراة: جميع المشاركين يجب أن يؤكدوا الجاهزية."
         }
-        if (!allPlayersInSafeArena) {
+        if (entryMode != "CAMERA_SCAN" && !allPlayersInSafeArena) {
             return "لا يمكن بدء المباراة: يوجد لاعب خارج حدود الساحة الآمنة."
         }
         return null

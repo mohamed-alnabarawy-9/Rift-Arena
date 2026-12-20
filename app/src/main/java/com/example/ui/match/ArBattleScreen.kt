@@ -94,13 +94,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.ar.ArCoreSupportStatus
-import com.example.ar.DeviceOrientation
+import com.example.ar.ArCoreStatus
 import com.example.ar.MicTelemetry
+import com.example.ar.OrientationState
 import com.example.ar.TacticalSfx
 import com.example.ar.observeDeviceOrientation
 import com.example.ar.observeLiveMicLevel
+import com.example.ar.triggerHaptic
 import com.example.data.model.AmmoCrate
+import com.example.data.model.ArenaEntryMode
 import com.example.data.model.GameRoom
 import com.example.data.model.GameSettings
 import com.example.data.model.GlooWall
@@ -109,8 +111,10 @@ import com.example.data.model.RoomChatMessage
 import com.example.data.model.RoomPlayer
 import com.example.data.model.RoomStatus
 import com.example.data.model.TeamSide
+import com.example.data.model.WeaponSfxProfile
 import com.example.data.model.WeaponSpec
 import com.example.data.model.WeaponsCatalog
+import com.example.ui.components.FirstPersonWeapon3DView
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TacticalHealthBar
 import com.example.ui.components.TacticalPrimaryButton
@@ -132,6 +136,7 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SteelBorder
 import com.example.ui.theme.TacticalGold
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -142,7 +147,7 @@ fun ArBattleScreen(
     glooWalls: List<GlooWall>,
     ammoCrates: List<AmmoCrate>,
     settings: GameSettings,
-    arStatus: ArCoreSupportStatus,
+    arStatus: ArCoreStatus,
     onFire: (target: RoomPlayer?, onOutOfAmmo: () -> Unit, onHit: (Int, Boolean) -> Unit) -> Unit,
     onReload: () -> Unit,
     onSwitchSlot: (Long) -> Unit,
@@ -150,6 +155,7 @@ fun ArBattleScreen(
     onClaimAmmoCrate: (AmmoCrate) -> Unit,
     onToggleVoiceMute: (Boolean) -> Unit,
     onMicSpeakingChanged: (Boolean) -> Unit = {},
+    onSyncSpatialPose: (headingDeg: Double) -> Unit = {},
     chatMessages: List<RoomChatMessage> = emptyList(),
     onSendChatMessage: (String) -> Unit = {},
     onRequestPause: () -> Unit,
@@ -183,7 +189,7 @@ fun ArBattleScreen(
     }
 
     val orientation by remember(context) { observeDeviceOrientation(context) }
-        .collectAsStateWithLifecycle(initialValue = DeviceOrientation())
+        .collectAsStateWithLifecycle(initialValue = OrientationState())
 
     val micActive = hasMicPermission && !myPlayer.voiceMuted
     val micTelemetry by remember(micActive) { observeLiveMicLevel(micActive) }
@@ -199,6 +205,7 @@ fun ArBattleScreen(
     var hitMarkerText by remember { mutableStateOf<String?>(null) }
     var hitMarkerVisible by remember { mutableStateOf(false) }
     var reloading by remember { mutableStateOf(false) }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
     var selectedTargetUid by remember { mutableStateOf<String?>(null) }
     var aimOffsetX by remember { mutableFloatStateOf(0f) }
     var aimOffsetY by remember { mutableFloatStateOf(0f) }
@@ -208,6 +215,7 @@ fun ArBattleScreen(
     var lastFireAt by remember { mutableLongStateOf(0L) }
 
     val roomStatus = RoomStatus.fromWire(room.status)
+    val entryMode = ArenaEntryMode.fromWire(room.entryMode)
     val isFrozen = roomStatus == RoomStatus.PAUSED ||
         roomStatus == RoomStatus.EMERGENCY_STOP ||
         roomStatus == RoomStatus.COUNTDOWN_PAUSE ||
@@ -219,6 +227,14 @@ fun ArBattleScreen(
                 secondsLeft = ((room.roundEndsAtMillis - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
             }
             delay(500L)
+        }
+    }
+
+    // Throttled heading sync so opponents stay aligned in shared room telemetry
+    LaunchedEffect(room.status) {
+        while (roomStatus == RoomStatus.ACTIVE) {
+            onSyncSpatialPose(orientation.azimuthDeg.toDouble())
+            delay(1800L)
         }
     }
 
@@ -240,8 +256,29 @@ fun ArBattleScreen(
     val activeWeapon: WeaponSpec = remember(activeSlot, myPlayer.primaryWeaponId, myPlayer.secondaryWeaponId) {
         WeaponsCatalog.byId(if (activeSlot == 2) myPlayer.secondaryWeaponId else myPlayer.primaryWeaponId)
     }
+    val displayedWeapon: WeaponSpec = remember(activeSlot, activeWeapon) {
+        if (activeSlot == 3) WeaponsCatalog.byId("combat_knife") else activeWeapon
+    }
     val currentMag = if (activeSlot == 2) myPlayer.secondaryMagAmmo else myPlayer.primaryMagAmmo
     val currentReserve = if (activeSlot == 2) myPlayer.secondaryReserveAmmo else myPlayer.primaryReserveAmmo
+
+    // Cancel any in-progress reload if weapon slot switches
+    LaunchedEffect(activeSlot) {
+        if (reloading) {
+            reloading = false
+        }
+    }
+
+    // Real reload animation + delay matching the equipped weapon's reloadTimeMs
+    LaunchedEffect(reloadTrigger) {
+        if (reloadTrigger > 0 && reloading) {
+            delay(activeWeapon.reloadTimeMs.coerceIn(500L, 4500L))
+            if (reloading) {
+                onReload()
+                reloading = false
+            }
+        }
+    }
 
     val opponents = remember(players, myPlayer.playerUid, myPlayer.team) {
         players.filter {
@@ -433,17 +470,16 @@ fun ArBattleScreen(
             )
         }
 
-        // 4. First-Person Virtual Hand & Equipped Weapon (Bottom-Right Corner)
-        VirtualWeaponHandCanvas(
-            weapon = activeWeapon,
-            knifeEquipped = activeSlot == 3,
+        // 4. First-Person 3D Metallic Weapon & Tactical Hand (Bottom-Right Corner)
+        FirstPersonWeapon3DView(
+            weapon = displayedWeapon,
             recoil = animatedRecoil,
             muzzleFlash = muzzleFlash,
             reloading = reloading,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 90.dp, bottom = 0.dp)
-                .size(width = 250.dp, height = 165.dp)
+                .padding(end = 82.dp, bottom = 0.dp)
+                .size(width = 270.dp, height = 180.dp)
         )
 
         // 5. Top Tactical HUD Bar (Camera Active, Score, Timer, Global Pause, Emergency Stop)
@@ -466,10 +502,17 @@ fun ArBattleScreen(
                         text = if (hasCameraPermission) stringResource(id = R.string.ar_camera_live_indicator) else "الكاميرا متوقفة",
                         color = if (hasCameraPermission) HealthGreen else DangerRed
                     )
-                    StatusPill(
-                        text = if (myPlayer.inSafeArena) "داخل الساحة (${myPlayer.distanceFromCenterMeters.toInt()}م)" else "خارج الحدود!",
-                        color = if (myPlayer.inSafeArena) IceBlueGloo else DangerRed
-                    )
+                    if (entryMode == ArenaEntryMode.CAMERA_SCAN) {
+                        StatusPill(
+                            text = "مسح كاميرا ${room.arenaWidthMeters.toInt()}×${room.arenaDepthMeters.toInt()}م",
+                            color = IceBlueGloo
+                        )
+                    } else {
+                        StatusPill(
+                            text = if (myPlayer.inSafeArena) "داخل الساحة (${myPlayer.distanceFromCenterMeters.toInt()}م)" else "خارج الحدود!",
+                            color = if (myPlayer.inSafeArena) IceBlueGloo else DangerRed
+                        )
+                    }
                 }
 
                 // Score & Round Timer
@@ -488,7 +531,7 @@ fun ArBattleScreen(
                             Text("الجولة ${room.currentRound}/${room.totalRounds}", style = MaterialTheme.typography.labelSmall, color = TacticalGold)
                             val mm = secondsLeft / 60
                             val ss = secondsLeft % 60
-                            Text("%02d:%02d".format(mm, ss), fontFamily = ChakraPetchFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PureWhite)
+                            Text("%02d:%02d".format(Locale.ROOT, mm, ss), fontFamily = ChakraPetchFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PureWhite)
                         }
                         Text("${room.teamBravoScore}", fontFamily = ChakraPetchFontFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BravoTeamRed)
                     }
@@ -516,7 +559,7 @@ fun ArBattleScreen(
                     }
                     IconButton(
                         onClick = {
-                            TacticalSfx.playWeaponFire("alarm", settings.sfxVolume)
+                            TacticalSfx.playPauseAlert(settings.sfxVolume > 0f)
                             onEmergencyStop()
                         },
                         modifier = Modifier
@@ -531,14 +574,14 @@ fun ArBattleScreen(
                 }
             }
 
-            if (!arStatus.compatible) {
+            if (!arStatus.installed) {
                 Surface(
                     color = HudScrimDark,
                     shape = RoundedCornerShape(6.dp),
                     border = BorderStroke(1.dp, TacticalGold.copy(alpha = 0.45f))
                 ) {
                     Text(
-                        text = stringResource(id = R.string.arcore_unsupported_notice),
+                        text = arStatus.messageAr.ifBlank { stringResource(id = R.string.arcore_unsupported_notice) },
                         style = MaterialTheme.typography.labelSmall,
                         color = TacticalGold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -546,7 +589,7 @@ fun ArBattleScreen(
                 }
             }
 
-            if (!myPlayer.inSafeArena) {
+            if (entryMode == ArenaEntryMode.GPS_AR && !myPlayer.inSafeArena) {
                 Surface(
                     color = DangerRed.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(8.dp)
@@ -655,8 +698,8 @@ fun ArBattleScreen(
                     modifier = Modifier
                         .height(48.dp)
                         .clickable(enabled = !isFrozen && myPlayer.glooWallsLeft > 0) {
-                            TacticalSfx.playWeaponFire("gloo_wall", settings.sfxVolume)
-                            TacticalSfx.vibratePulse(context, settings.vibrationEnabled, 45L)
+                            TacticalSfx.playGlooWall(settings.sfxVolume > 0f)
+                            if (settings.vibrationEnabled) triggerHaptic(context, 45L)
                             onDeployGlooWall(orientation.azimuthDeg.toDouble())
                         }
                         .testTag("hud_gloo_wall_button")
@@ -734,44 +777,44 @@ fun ArBattleScreen(
                 ) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = "تبديل السلاح", tint = PureWhite)
                 }
-                // Reload Button
+                // Reload Button (real reloadTimeMs delay + animation)
                 IconButton(
                     onClick = {
-                        if (!reloading && activeSlot != 3 && currentReserve > 0) {
+                        if (!reloading && activeSlot != 3 && currentReserve > 0 && currentMag < activeWeapon.magSize) {
                             reloading = true
-                            TacticalSfx.playWeaponFire("reload", settings.sfxVolume)
-                            onReload()
-                            reloading = false
+                            TacticalSfx.playWeaponReload(activeWeapon.sfxProfile, settings.sfxVolume > 0f)
+                            reloadTrigger += 1
                         }
                     },
                     modifier = Modifier
                         .size(48.dp)
-                        .background(HudButtonGlass, CircleShape)
+                        .background(if (reloading) DarkEmerald.copy(alpha = 0.85f) else HudButtonGlass, CircleShape)
                         .border(1.dp, TacticalGold.copy(alpha = 0.7f), CircleShape)
                         .testTag("hud_reload_button")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "إعادة تلقيم", tint = TacticalGold)
+                    Icon(Icons.Default.Refresh, contentDescription = "إعادة تلقيم", tint = if (reloading) HealthGreen else TacticalGold)
                 }
 
                 // Primary FIRE Button
                 val fireSize = (74f * settings.buttonScale).coerceIn(60f, 92f).dp
                 Surface(
-                    color = DangerRed.copy(alpha = if (!isFrozen && myPlayer.alive) 0.85f else 0.35f),
+                    color = DangerRed.copy(alpha = if (!isFrozen && myPlayer.alive && !reloading) 0.85f else 0.35f),
                     shape = CircleShape,
                     border = BorderStroke(2.5.dp, TacticalGold),
                     modifier = Modifier
                         .size(fireSize)
-                        .clickable(enabled = !isFrozen && myPlayer.alive) {
+                        .clickable(enabled = !isFrozen && myPlayer.alive && !reloading) {
                             val now = System.currentTimeMillis()
-                            if (now - lastFireAt >= activeWeapon.fireRateMs || activeSlot == 3) {
+                            val fireRate = if (activeSlot == 3) displayedWeapon.fireRateMs else activeWeapon.fireRateMs
+                            if (now - lastFireAt >= fireRate) {
                                 lastFireAt = now
                                 recoilPulse = 1f
-                                muzzleFlash = true
+                                muzzleFlash = activeSlot != 3
                                 TacticalSfx.playWeaponFire(
-                                    if (activeSlot == 3) "knife" else activeWeapon.id,
-                                    settings.sfxVolume
+                                    if (activeSlot == 3) WeaponSfxProfile.KNIFE else activeWeapon.sfxProfile,
+                                    settings.sfxVolume > 0f
                                 )
-                                TacticalSfx.vibratePulse(context, settings.vibrationEnabled, 30L)
+                                if (settings.vibrationEnabled) triggerHaptic(context, 30L)
                                 onFire(
                                     activeTarget,
                                     {
@@ -779,7 +822,7 @@ fun ArBattleScreen(
                                         hitMarkerVisible = true
                                     },
                                     { dmg, elim ->
-                                        TacticalSfx.playWeaponFire("hit", settings.sfxVolume)
+                                        TacticalSfx.playHit(settings.sfxVolume > 0f)
                                         hitMarkerText = if (elim) "خروج! -$dmg" else "-$dmg"
                                         hitMarkerVisible = true
                                     }
@@ -790,7 +833,11 @@ fun ArBattleScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (activeSlot == 3) "ضربة" else "إطلاق",
+                            text = when {
+                                reloading -> "تلقيم.."
+                                activeSlot == 3 -> "ضربة"
+                                else -> "إطلاق"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             color = PureWhite
                         )
@@ -878,12 +925,16 @@ private fun LiveCameraPreview(modifier: Modifier = Modifier) {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
+    val providerRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
+        var disposed = false
         future.addListener({
+            if (disposed) return@addListener
             try {
                 val cameraProvider = future.get()
+                providerRef.value = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -894,8 +945,10 @@ private fun LiveCameraPreview(modifier: Modifier = Modifier) {
             }
         }, executor)
         onDispose {
+            disposed = true
             try {
-                future.get().unbindAll()
+                providerRef.value?.unbindAll()
+                providerRef.value = null
             } catch (_: Exception) {
             }
         }
@@ -951,81 +1004,6 @@ private fun AimReticle(sizeScale: Float, hitActive: Boolean, accentColor: Color)
             drawLine(DangerRed, Offset(cx + d, cy - d), Offset(cx + gap * 0.6f, cy - gap * 0.6f), strokeWidth = 3f)
             drawLine(DangerRed, Offset(cx - d, cy + d), Offset(cx - gap * 0.6f, cy + gap * 0.6f), strokeWidth = 3f)
             drawLine(DangerRed, Offset(cx + d, cy + d), Offset(cx + gap * 0.6f, cy + gap * 0.6f), strokeWidth = 3f)
-        }
-    }
-}
-
-@Composable
-private fun VirtualWeaponHandCanvas(
-    weapon: WeaponSpec,
-    knifeEquipped: Boolean,
-    recoil: Float,
-    muzzleFlash: Boolean,
-    reloading: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val kickY = recoil * 22f + if (reloading) 26f else 0f
-        val kickX = recoil * 14f
-        val tilt = -recoil * 12f * weapon.recoilKick + if (reloading) -18f else 0f
-
-        rotate(degrees = tilt, pivot = Offset(w * 0.72f, h * 0.92f)) {
-            if (knifeEquipped) {
-                val blade = Path().apply {
-                    moveTo(w * 0.56f + kickX, h * 0.78f + kickY)
-                    lineTo(w * 0.24f + kickX, h * 0.22f + kickY)
-                    lineTo(w * 0.42f + kickX, h * 0.28f + kickY)
-                    lineTo(w * 0.64f + kickX, h * 0.74f + kickY)
-                    close()
-                }
-                drawPath(blade, Brush.linearGradient(listOf(PureWhite, Color(0xFF7D8B99))))
-                drawPath(blade, TacticalGold, style = Stroke(2.5f))
-                drawRoundRect(Color(0xFF20272E), Offset(w * 0.54f + kickX, h * 0.70f + kickY), Size(46f, 90f), CornerRadius(12f, 12f))
-            } else {
-                // Muzzle energy flash
-                if (muzzleFlash) {
-                    drawCircle(
-                        brush = Brush.radialGradient(listOf(PureWhite, weapon.accentColor, Color.Transparent)),
-                        radius = 48f,
-                        center = Offset(w * 0.16f + kickX, h * 0.28f + kickY)
-                    )
-                }
-                // Futuristic hand grip + blaster barrel perspective
-                drawRoundRect(
-                    color = Color(0xFF1A2126),
-                    topLeft = Offset(w * 0.20f + kickX, h * 0.28f + kickY),
-                    size = Size(w * 0.62f, h * 0.26f),
-                    cornerRadius = CornerRadius(14f, 14f)
-                )
-                drawRoundRect(
-                    color = TacticalGold,
-                    topLeft = Offset(w * 0.26f + kickX, h * 0.24f + kickY),
-                    size = Size(w * 0.42f, h * 0.06f),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
-                drawRoundRect(
-                    color = weapon.accentColor,
-                    topLeft = Offset(w * 0.34f + kickX, h * 0.36f + kickY),
-                    size = Size(w * 0.32f, h * 0.09f),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
-                // Virtual glove / hand silhouette
-                drawRoundRect(
-                    color = Color(0xFF263038),
-                    topLeft = Offset(w * 0.56f + kickX, h * 0.50f + kickY),
-                    size = Size(w * 0.26f, h * 0.48f),
-                    cornerRadius = CornerRadius(18f, 18f)
-                )
-                drawRoundRect(
-                    color = TacticalGold.copy(alpha = 0.5f),
-                    topLeft = Offset(w * 0.56f + kickX, h * 0.50f + kickY),
-                    size = Size(w * 0.26f, h * 0.48f),
-                    cornerRadius = CornerRadius(18f, 18f),
-                    style = Stroke(width = 2f)
-                )
-            }
         }
     }
 }

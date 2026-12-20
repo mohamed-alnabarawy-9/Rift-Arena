@@ -60,11 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.GraphicEq
+import com.example.ar.TacticalSfx
 import com.example.data.model.GameSettings
 import com.example.data.model.GraphicsQuality
 import com.example.data.model.MatchHistoryEntry
 import com.example.data.model.MovementMode
 import com.example.data.model.UserProfile
+import com.example.data.model.WeaponCategory
 import com.example.data.model.WeaponsCatalog
 import com.example.ui.components.StatBarRow
 import com.example.ui.components.StatusPill
@@ -72,8 +76,10 @@ import com.example.ui.components.TacticalAvatarBadge
 import com.example.ui.components.TacticalEmptyState
 import com.example.ui.components.TacticalPrimaryButton
 import com.example.ui.components.TacticalTopBar
+import com.example.ui.components.Weapon3DPreview
 import com.example.ui.components.WeaponPreviewGraphic
 import com.example.ui.components.parseSafeColor
+import java.util.Locale
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CharcoalSurface
 import com.example.ui.theme.DangerRed
@@ -94,9 +100,15 @@ fun WeaponsArsenalScreen(
     onEquip: (primaryId: String, secondaryId: String) -> Unit,
     onBack: () -> Unit
 ) {
-    var primary by remember(primaryWeaponId) { mutableStateOf(primaryWeaponId) }
-    var secondary by remember(secondaryWeaponId) { mutableStateOf(secondaryWeaponId) }
+    var primary by remember(primaryWeaponId) { mutableStateOf(WeaponsCatalog.byId(primaryWeaponId).id) }
+    var secondary by remember(secondaryWeaponId) { mutableStateOf(WeaponsCatalog.byId(secondaryWeaponId).id) }
+    var selectedCategory by remember { mutableStateOf<WeaponCategory?>(null) }
     var focused by remember { mutableStateOf(WeaponsCatalog.byId(primaryWeaponId)) }
+
+    val displayedWeapons = remember(selectedCategory) {
+        if (selectedCategory == null) WeaponsCatalog.allWeapons
+        else WeaponsCatalog.byCategory(selectedCategory!!)
+    }
 
     Column(
         modifier = Modifier
@@ -105,8 +117,8 @@ fun WeaponsArsenalScreen(
             .safeDrawingPadding()
     ) {
         TacticalTopBar(
-            title = "ترسانة الأسلحة الافتراضية",
-            subtitle = "أسلحة طاقة خيالية + 10 سكاكين افتراضية + جدارا ثلج لكل جولة",
+            title = "ترسانة الأسلحة ثلاثية الأبعاد (21 سلاحًا)",
+            subtitle = "7 فئات أسلحة معدنية أصلية بخطوط طاقة زمردية • اسحب للمعاينة بزاوية 360°",
             onBack = onBack,
             trailing = {
                 TacticalPrimaryButton(
@@ -117,15 +129,57 @@ fun WeaponsArsenalScreen(
                 )
             }
         )
+
+        // Category Filter Row
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                val active = selectedCategory == null
+                Surface(
+                    color = if (active) DarkEmerald else GunmetalCard,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.5.dp, if (active) TacticalGold else SteelBorder),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clickable { selectedCategory = null }
+                        .testTag("weapon_cat_all")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                        Text("الكل (21)", style = MaterialTheme.typography.labelLarge, color = if (active) TacticalGold else PureWhite)
+                    }
+                }
+            }
+            items(WeaponCategory.entries, key = { it.wireValue }) { cat ->
+                val active = selectedCategory == cat
+                Surface(
+                    color = if (active) DarkEmerald else GunmetalCard,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.5.dp, if (active) TacticalGold else SteelBorder),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clickable { selectedCategory = cat }
+                        .testTag("weapon_cat_${cat.wireValue}")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text(cat.labelAr, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (active) TacticalGold else PureWhite)
+                    }
+                }
+            }
+        }
+
         Row(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             LazyColumn(
-                modifier = Modifier.weight(0.50f).fillMaxHeight(),
+                modifier = Modifier.weight(0.46f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(WeaponsCatalog.allWeapons, key = { it.id }) { weapon ->
+                items(displayedWeapons, key = { it.id }) { weapon ->
                     val isPrimary = primary == weapon.id
                     val isSecondary = secondary == weapon.id
                     val selected = focused.id == weapon.id
@@ -139,14 +193,14 @@ fun WeaponsArsenalScreen(
                         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) TacticalGold else SteelBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            WeaponPreviewGraphic(weapon, Modifier.width(88.dp).height(48.dp))
+                            WeaponPreviewGraphic(weapon, Modifier.width(86.dp).height(48.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(weapon.nameAr, style = MaterialTheme.typography.titleMedium, color = PureWhite)
-                                Text(weapon.nameEn, fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = MutedSilver)
+                                Text(weapon.nameAr, style = MaterialTheme.typography.titleMedium, color = PureWhite, maxLines = 1)
+                                Text(weapon.category.shortAr + " • " + weapon.nameEn, fontFamily = ChakraPetchFontFamily, fontSize = 10.sp, color = MutedSilver, maxLines = 1)
                             }
                             if (isPrimary) StatusPill("أساسي", TacticalGold, dotVisible = false)
                             if (isSecondary) StatusPill("ثانوي", IceBlueGloo, dotVisible = false)
@@ -155,9 +209,9 @@ fun WeaponsArsenalScreen(
                 }
             }
 
-            // Focused Weapon Details
+            // Focused Weapon Interactive 3D Preview & Specs
             Surface(
-                modifier = Modifier.weight(0.50f).fillMaxHeight(),
+                modifier = Modifier.weight(0.54f).fillMaxHeight(),
                 color = CharcoalSurface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.5.dp, TacticalGold.copy(alpha = 0.7f))
@@ -166,34 +220,68 @@ fun WeaponsArsenalScreen(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    WeaponPreviewGraphic(focused, Modifier.fillMaxWidth().height(106.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(132.dp)) {
+                        Weapon3DPreview(
+                            weapon = focused,
+                            interactive = true,
+                            autoRotate = true,
+                            modifier = Modifier.fillMaxSize().testTag("weapon_3d_preview")
+                        )
+                        StatusPill(
+                            text = "اسحب للتدوير 360°",
+                            color = HealthGreen,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        )
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(focused.nameAr, style = MaterialTheme.typography.headlineMedium, color = TacticalGold)
-                            Text(focused.specialTraitAr, style = MaterialTheme.typography.labelSmall, color = HealthGreen)
+                            Text("${focused.typeAr} • ${focused.nameEn}", style = MaterialTheme.typography.labelSmall, color = HealthGreen)
                         }
-                        StatusPill(focused.rangeLabelAr, focused.accentColor, dotVisible = false)
+                        StatusPill("${focused.rangeMeters} م", focused.accentColor, dotVisible = false)
                     }
                     Text(focused.descriptionAr, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
 
-                    StatBarRow("القوة", "${focused.damage}", focused.damage / 70f, DangerRed)
+                    StatBarRow("الضرر", "${focused.damage}", focused.damage / 115f, DangerRed)
+                    val rpm = (60_000L / focused.fireRateMs.coerceAtLeast(1L)).toInt()
+                    StatBarRow("السرعة", "$rpm", rpm / 650f, TacticalGold)
+                    StatBarRow("المدى", "${focused.rangeMeters}م", focused.rangeMeters / 60f, IceBlueGloo)
                     StatBarRow("الدقة", "${focused.accuracy}%", focused.accuracy / 100f, HealthGreen)
-                    StatBarRow("المخزن", "${focused.magSize}", focused.magSize / 36f, IceBlueGloo)
-                    StatBarRow("الاحتياطي", "${focused.reserveMax}", focused.reserveMax / 100f, TacticalGold)
-                    StatBarRow("الارتداد", "${(focused.recoilKick * 100).toInt()}%", focused.recoilKick, MutedSilver)
+                    val reloadSec = String.format(Locale.ROOT, "%.1fث", focused.reloadTimeMs / 1000f)
+                    StatBarRow("التلقيم", reloadSec, (1f - (focused.reloadTimeMs / 3500f)).coerceIn(0.1f, 1f), MutedSilver)
+                    StatBarRow("المخزن", "${focused.magSize}/${focused.reserveAmmo}", focused.magSize / 75f, HealthGreen)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TacticalPrimaryButton(
+                            text = "صوت الإطلاق",
+                            icon = Icons.Default.GraphicEq,
+                            containerColor = GunmetalCard,
+                            borderColor = HealthGreen,
+                            onClick = { TacticalSfx.playWeaponFire(focused.sfxProfile, true) },
+                            modifier = Modifier.weight(1f).testTag("weapon_sfx_fire_btn")
+                        )
+                        TacticalPrimaryButton(
+                            text = "صوت التلقيم",
+                            icon = Icons.Default.GraphicEq,
+                            containerColor = GunmetalCard,
+                            borderColor = IceBlueGloo,
+                            onClick = { TacticalSfx.playWeaponReload(focused.sfxProfile, true) },
+                            modifier = Modifier.weight(1f).testTag("weapon_sfx_reload_btn")
+                        )
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TacticalPrimaryButton(
                             text = if (primary == focused.id) "مجهّز كأساسي" else "تعيين كأساسي",
                             onClick = { primary = focused.id },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("weapon_equip_primary")
                         )
                         TacticalPrimaryButton(
                             text = if (secondary == focused.id) "مجهّز كثانوي" else "تعيين كثانوي",
                             containerColor = GunmetalCard,
                             borderColor = IceBlueGloo,
                             onClick = { secondary = focused.id },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("weapon_equip_secondary")
                         )
                     }
                 }
@@ -469,10 +557,10 @@ fun SettingsScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SliderSetting("حساسية التصويب", settings.aimSensitivity, 0.4f..2.0f, "${"%.1f".format(settings.aimSensitivity)}x") {
+                    SliderSetting("حساسية التصويب", settings.aimSensitivity, 0.4f..2.0f, "${String.format(Locale.ROOT, "%.1f", settings.aimSensitivity)}x") {
                         onUpdate { s -> s.copy(aimSensitivity = it) }
                     }
-                    SliderSetting("حجم نقطة التصويب", settings.reticleSize, 0.6f..1.8f, "${"%.1f".format(settings.reticleSize)}x") {
+                    SliderSetting("حجم نقطة التصويب", settings.reticleSize, 0.6f..1.8f, "${String.format(Locale.ROOT, "%.1f", settings.reticleSize)}x") {
                         onUpdate { s -> s.copy(reticleSize = it) }
                     }
                     SliderSetting("مستوى صوت اللعبة", settings.sfxVolume, 0f..1f, "${(settings.sfxVolume * 100).toInt()}%") {

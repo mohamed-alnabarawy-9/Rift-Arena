@@ -302,83 +302,16 @@ fun StatBarRow(
 @Composable
 fun WeaponPreviewGraphic(
     weapon: WeaponSpec,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    interactive: Boolean = false,
+    autoRotate: Boolean = false
 ) {
-    if (weapon.drawableRes != null) {
-        Image(
-            painter = painterResource(id = weapon.drawableRes),
-            contentDescription = weapon.nameAr,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(CharcoalSurface)
-        )
-    } else {
-        Canvas(
-            modifier = modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    Brush.linearGradient(listOf(Color(0xFF151B20), Color(0xFF0C1013)))
-                )
-        ) {
-            val w = size.width
-            val h = size.height
-            val cx = w * 0.5f
-            val cy = h * 0.5f
-            // Subtle tactical blueprint grid
-            for (i in 1..6) {
-                drawLine(
-                    color = weapon.accentColor.copy(alpha = 0.08f),
-                    start = Offset(w * i / 7f, 0f),
-                    end = Offset(w * i / 7f, h),
-                    strokeWidth = 1f
-                )
-            }
-            // Energy core glow
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(weapon.accentColor.copy(alpha = 0.25f), Color.Transparent),
-                    center = Offset(cx, cy),
-                    radius = h * 0.65f
-                ),
-                radius = h * 0.65f,
-                center = Offset(cx, cy)
-            )
-            // Stylized fictional blaster silhouette
-            val bodyColor = Color(0xFF28323A)
-            val trimColor = TacticalGold
-            when (weapon.id) {
-                "rapid_blaster" -> {
-                    drawRoundRect(bodyColor, Offset(w * 0.14f, cy - h * 0.13f), Size(w * 0.62f, h * 0.22f), CornerRadius(10f, 10f))
-                    drawRoundRect(trimColor, Offset(w * 0.22f, cy - h * 0.17f), Size(w * 0.42f, h * 0.05f), CornerRadius(4f, 4f))
-                    drawRoundRect(weapon.accentColor, Offset(w * 0.48f, cy - h * 0.06f), Size(w * 0.2f, h * 0.08f), CornerRadius(4f, 4f))
-                    drawRoundRect(bodyColor, Offset(w * 0.76f, cy - h * 0.08f), Size(w * 0.12f, h * 0.1f), CornerRadius(4f, 4f))
-                    drawRoundRect(trimColor, Offset(w * 0.36f, cy + h * 0.09f), Size(w * 0.12f, h * 0.24f), CornerRadius(6f, 6f))
-                }
-                "precision_blaster" -> {
-                    drawRoundRect(bodyColor, Offset(w * 0.08f, cy - h * 0.09f), Size(w * 0.80f, h * 0.15f), CornerRadius(8f, 8f))
-                    drawRoundRect(trimColor, Offset(w * 0.28f, cy - h * 0.26f), Size(w * 0.28f, h * 0.11f), CornerRadius(10f, 10f))
-                    drawRoundRect(weapon.accentColor, Offset(w * 0.56f, cy - h * 0.04f), Size(w * 0.24f, h * 0.05f), CornerRadius(3f, 3f))
-                    drawLine(trimColor, Offset(w * 0.62f, cy + h * 0.06f), Offset(w * 0.70f, cy + h * 0.28f), strokeWidth = 5f, cap = StrokeCap.Round)
-                    drawRoundRect(bodyColor, Offset(w * 0.22f, cy + h * 0.06f), Size(w * 0.1f, h * 0.22f), CornerRadius(5f, 5f))
-                }
-                else -> { // scatter_blaster
-                    drawRoundRect(bodyColor, Offset(w * 0.14f, cy - h * 0.15f), Size(w * 0.68f, h * 0.26f), CornerRadius(12f, 12f))
-                    drawRoundRect(weapon.accentColor, Offset(w * 0.45f, cy - h * 0.08f), Size(w * 0.30f, h * 0.11f), CornerRadius(5f, 5f))
-                    drawRoundRect(trimColor, Offset(w * 0.78f, cy - h * 0.18f), Size(w * 0.09f, h * 0.32f), CornerRadius(6f, 6f))
-                    drawRoundRect(bodyColor, Offset(w * 0.22f, cy + h * 0.11f), Size(w * 0.14f, h * 0.22f), CornerRadius(6f, 6f))
-                }
-            }
-            // Crisp metallic outline
-            drawRoundRect(
-                color = weapon.accentColor.copy(alpha = 0.4f),
-                topLeft = Offset(2f, 2f),
-                size = Size(w - 4f, h - 4f),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2f)
-            )
-        }
-    }
+    Weapon3DPreview(
+        weapon = weapon,
+        modifier = modifier,
+        interactive = interactive,
+        autoRotate = autoRotate
+    )
 }
 
 @Composable

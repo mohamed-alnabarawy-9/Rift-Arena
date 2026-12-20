@@ -38,12 +38,18 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import com.example.data.model.ArenaEntryMode
+import com.example.data.model.PlayerPresenceStatus
+import com.example.data.model.ScannedMarker
+import kotlinx.coroutines.flow.onEach
+
 enum class AppScreen {
     HOME,
     MODE_SELECT,
     CREATE_ROOM,
     JOIN_ROOM,
     ROOM_LOBBY,
+    CAMERA_SCAN,
     AR_BATTLE,
     WEAPONS,
     FRIENDS,
@@ -114,8 +120,38 @@ class BattleViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _selectedEntryMode = MutableStateFlow(ArenaEntryMode.GPS_AR)
+    val selectedEntryMode: StateFlow<ArenaEntryMode> = _selectedEntryMode.asStateFlow()
+
+    private val _sentInvites = MutableStateFlow<List<Invite>>(emptyList())
+    val sentInvites: StateFlow<List<Invite>> = _sentInvites.asStateFlow()
+
     private var roomListenersJob: Job? = null
     private var pauseFinalizeJob: Job? = null
+    private var friendStatusJob: Job? = null
+    private var sentInvitesJob: Job? = null
+
+    init {
+        startSentInviteSync()
+    }
+
+    private fun startSentInviteSync() {
+        sentInvitesJob?.cancel()
+        sentInvitesJob = viewModelScope.launch {
+            repository.observeSentInvites(currentUserId)
+                .catch { emitOrRethrow(it) }
+                .collect { list ->
+                    _sentInvites.value = list
+                    // Auto-materialize accepted friend requests into the sender's friends list!
+                    list.filter { it.type == "FRIEND_REQUEST" && it.status == "ACCEPTED" }
+                        .forEach { accepted ->
+                            if (accepted.toUid.isNotBlank()) {
+                                repository.ensureFriendEntry(accepted.toUid)
+                            }
+                        }
+                }
+        }
+    }
 
     val settings: StateFlow<GameSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GameSettings())
@@ -160,10 +196,19 @@ class BattleViewModel(
     fun navigateBack() {
         when (_currentScreen.value) {
             AppScreen.HOME -> Unit
+            AppScreen.CAMERA_SCAN -> _currentScreen.value = AppScreen.ROOM_LOBBY
             AppScreen.AR_BATTLE -> _currentScreen.value = AppScreen.ROOM_LOBBY
             AppScreen.ROOM_LOBBY -> _currentScreen.value = AppScreen.HOME
             else -> _currentScreen.value = AppScreen.HOME
         }
+    }
+
+    fun setEntryMode(mode: ArenaEntryMode) {
+        _selectedEntryMode.value = mode
+    }
+
+    fun updatePresence(status: PlayerPresenceStatus) {
+        viewModelScope.launch { repository.updatePresence(status) }
     }
 
     fun clearBanner() {
@@ -295,15 +340,40 @@ class BattleViewModel(
         }
     }
 
-    fun respondInvite(invite: Invite, accept: Boolean, myProfile: UserProfile, lat: Double, lng: Double) {
+    fun respondInvite(
+        invite: Invite,
+        accept: Boolean,
+        myProfile: UserProfile,
+        lat: Double,
+        lng: Double,
+        gpsAccuracyMeters: Double = 0.0
+    ) {
         viewModelScope.launch {
+            if (accept && invite.type == "ROOM_INVITE" && invite.roomCode.isNotBlank()) {
+                _isBusy.value = true
+                val joinRes = repository.joinRoom(invite.roomCode, myProfile, lat, lng, gpsAccuracyMeters)
+                _isBusy.value = false
+                joinRes.onSuccess { room ->
+                    repository.respondToInvite(invite, true, myProfile)
+                    _activeRoom.value = room
+                    attachRoom(room.roomCode)
+                    _currentScreen.value = if (room.status == RoomStatus.ACTIVE.wireValue) {
+                        AppScreen.AR_BATTLE
+                    } else {
+                        AppScreen.ROOM_LOBBY
+                    }
+                }.onFailure { err ->
+                    // Keep invite pending if join failed (e.g., GPS disabled or too far)
+                    _bannerMessage.value = err.localizedMessage ?: "تعذر الدخول للغرفة"
+                }
+                return@launch
+            }
             repository.respondToInvite(invite, accept, myProfile)
                 .onSuccess {
-                    if (accept && invite.type == "ROOM_INVITE" && invite.roomCode.isNotBlank()) {
-                        joinRoom(invite.roomCode, myProfile, lat, lng)
-                    } else {
-                        _bannerMessage.value = if (accept) "تم قبول الطلب" else "تم رفض الطلب"
-                    }
+                    _bannerMessage.value = if (accept) "تم قبول الطلب وإضافة الصديق" else "تم رفض الطلب"
+                }
+                .onFailure {
+                    _bannerMessage.value = it.localizedMessage ?: "تعذر تنفيذ العملية"
                 }
         }
     }
@@ -316,9 +386,15 @@ class BattleViewModel(
     }
 
     fun refreshFriendStatuses(friendUids: List<String>) {
-        if (friendUids.isEmpty()) return
-        viewModelScope.launch {
-            _friendStatuses.value = repository.fetchFriendStatuses(friendUids)
+        if (friendUids.isEmpty()) {
+            _friendStatuses.value = emptyMap()
+            return
+        }
+        friendStatusJob?.cancel()
+        friendStatusJob = viewModelScope.launch {
+            repository.observeFriendStatuses(friendUids)
+                .catch { emitOrRethrow(it) }
+                .collect { _friendStatuses.value = it }
         }
     }
 
@@ -329,7 +405,9 @@ class BattleViewModel(
         roomName: String,
         arenaLat: Double,
         arenaLng: Double,
-        radiusMeters: Double
+        radiusMeters: Double,
+        entryMode: ArenaEntryMode = _selectedEntryMode.value,
+        gpsAccuracyMeters: Double = 0.0
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -340,26 +418,41 @@ class BattleViewModel(
                 formation = _selectedFormation.value,
                 roundDurationMinutes = _selectedRoundMinutes.value,
                 totalRounds = _selectedTotalRounds.value,
+                entryMode = entryMode,
                 arenaLat = arenaLat,
                 arenaLng = arenaLng,
-                arenaRadiusMeters = radiusMeters
+                arenaRadiusMeters = radiusMeters,
+                gpsAccuracyMeters = gpsAccuracyMeters
             )
             _isBusy.value = false
-            res.onSuccess { code ->
-                attachRoom(code)
-                _currentScreen.value = AppScreen.ROOM_LOBBY
+            res.onSuccess { room ->
+                // Populate immediately so UI never bounces back to HOME while listener connects
+                _activeRoom.value = room
+                attachRoom(room.roomCode)
+                _currentScreen.value = if (entryMode == ArenaEntryMode.CAMERA_SCAN) {
+                    AppScreen.CAMERA_SCAN
+                } else {
+                    AppScreen.ROOM_LOBBY
+                }
             }.onFailure {
                 _bannerMessage.value = it.localizedMessage ?: "تعذر إنشاء الغرفة"
             }
         }
     }
 
-    fun joinRoom(roomCode: String, profile: UserProfile, lat: Double, lng: Double) {
+    fun joinRoom(
+        roomCode: String,
+        profile: UserProfile,
+        lat: Double,
+        lng: Double,
+        gpsAccuracyMeters: Double = 0.0
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.joinRoom(roomCode, profile, lat, lng)
+            val res = repository.joinRoom(roomCode, profile, lat, lng, gpsAccuracyMeters)
             _isBusy.value = false
             res.onSuccess { room ->
+                _activeRoom.value = room
                 attachRoom(room.roomCode)
                 _currentScreen.value = if (room.status == RoomStatus.ACTIVE.wireValue) {
                     AppScreen.AR_BATTLE
@@ -441,6 +534,7 @@ class BattleViewModel(
         _matchEvents.value = emptyList()
         _chatMessages.value = emptyList()
         _currentScreen.value = AppScreen.HOME
+        updatePresence(PlayerPresenceStatus.ONLINE)
     }
 
     fun toggleReady(ready: Boolean) {
@@ -462,12 +556,52 @@ class BattleViewModel(
         }
     }
 
+    fun switchRoomEntryMode(mode: ArenaEntryMode) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.switchRoomEntryMode(code, mode)
+                .onSuccess {
+                    _bannerMessage.value = "تم التبديل إلى ${mode.labelAr}"
+                    if (mode == ArenaEntryMode.CAMERA_SCAN) {
+                        _currentScreen.value = AppScreen.CAMERA_SCAN
+                    }
+                }
+                .onFailure { _bannerMessage.value = "تعذر تغيير وضع الدخول" }
+        }
+    }
+
+    fun confirmCameraScanArena(
+        widthMeters: Double,
+        depthMeters: Double,
+        markers: List<ScannedMarker>
+    ) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.calibrateCameraScanArena(
+                roomCode = code,
+                widthMeters = widthMeters,
+                depthMeters = depthMeters,
+                markers = markers,
+                players = _roomPlayers.value
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _bannerMessage.value = "تم تثبيت الساحة بوضع مسح الكاميرا (${markers.size} مواقع)"
+                _currentScreen.value = AppScreen.ROOM_LOBBY
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "تعذر حفظ بيانات مسح الكاميرا"
+            }
+        }
+    }
+
     fun getStartBlockReason(room: GameRoom, players: List<RoomPlayer>): String? =
         GameRulesMath.validateMatchStart(
             arenaCalibrated = room.arenaCalibrated,
             playerCount = players.size,
             allPlayersReady = players.all { it.ready },
-            allPlayersInSafeArena = players.all { it.inSafeArena }
+            allPlayersInSafeArena = players.all { it.inSafeArena },
+            entryMode = room.entryMode
         )
 
     fun startMatch() {
@@ -487,19 +621,39 @@ class BattleViewModel(
 
     // -------------------- Active AR Combat Actions --------------------
 
-    fun syncLocationInArena(lat: Double, lng: Double) {
+    fun syncLocationInArena(lat: Double, lng: Double, gpsAccuracyMeters: Double = 0.0) {
         val room = _activeRoom.value ?: return
-        val dist = if (room.arenaLat == 0.0 && room.arenaLng == 0.0) 0.0
-        else GameRulesMath.haversineDistanceMeters(lat, lng, room.arenaLat, room.arenaLng)
-        val inside = dist <= room.arenaRadiusMeters
+        if (ArenaEntryMode.fromWire(room.entryMode) == ArenaEntryMode.CAMERA_SCAN) return
+        val (inside, dist) = GameRulesMath.isWithinArenaWithAccuracy(
+            playerLat = lat,
+            playerLng = lng,
+            arenaLat = room.arenaLat,
+            arenaLng = room.arenaLng,
+            radiusMeters = room.arenaRadiusMeters,
+            accuracyMeters = gpsAccuracyMeters
+        )
         viewModelScope.launch {
             repository.updateMyCombatState(
                 room.roomCode,
                 mapOf(
                     "lat" to lat,
                     "lng" to lng,
-                    "distanceFromCenterMeters" to dist,
+                    "gpsAccuracyMeters" to gpsAccuracyMeters.coerceAtLeast(0.0),
+                    "distanceFromCenterMeters" to dist.coerceAtLeast(0.0),
                     "inSafeArena" to inside
+                )
+            )
+        }
+    }
+
+    fun syncSpatialPose(headingDeg: Double, arStatusWire: String) {
+        val room = _activeRoom.value ?: return
+        viewModelScope.launch {
+            repository.updateMyCombatState(
+                room.roomCode,
+                mapOf(
+                    "headingDeg" to headingDeg,
+                    "arStatus" to arStatusWire.take(40)
                 )
             )
         }
@@ -676,5 +830,7 @@ class BattleViewModel(
         super.onCleared()
         roomListenersJob?.cancel()
         pauseFinalizeJob?.cancel()
+        friendStatusJob?.cancel()
+        sentInvitesJob?.cancel()
     }
 }

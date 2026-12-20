@@ -2,8 +2,10 @@ package com.example
 
 import com.example.data.model.GameMode
 import com.example.data.model.TeamFormation
+import com.example.data.model.WeaponCategory
 import com.example.data.model.WeaponsCatalog
 import com.example.data.repository.GameRulesMath
+import com.example.ui.components.WeaponMeshBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -39,10 +41,23 @@ class GameLogicUnitTest {
 
     @Test
     fun `weapons catalog matches required specs and limits`() {
-        assertEquals(5, WeaponsCatalog.allWeapons.size)
+        assertEquals(21, WeaponsCatalog.allWeapons.size)
+        assertEquals(WeaponCategory.entries.toSet(), WeaponsCatalog.allWeapons.map { it.category }.toSet())
         assertEquals(200, WeaponsCatalog.MAX_HP)
         assertEquals(10, WeaponsCatalog.MAX_KNIVES_PER_ROUND)
         assertEquals(2, WeaponsCatalog.MAX_GLOO_WALLS_PER_ROUND)
+
+        // Legacy weapon IDs map cleanly to valid upgraded weapons
+        listOf("pulse_pistol", "burst_blaster", "rapid_blaster", "precision_blaster", "scatter_blaster").forEach { oldId ->
+            val mapped = WeaponsCatalog.byId(oldId)
+            assertTrue("Expected valid weapon for alias $oldId", mapped.id.isNotBlank())
+        }
+
+        // Every weapon builds a non-empty 3D mesh
+        WeaponsCatalog.allWeapons.forEach { w ->
+            val mesh = WeaponMeshBuilder.build(w)
+            assertTrue("Weapon ${w.id} should produce 3D faces", mesh.faces.isNotEmpty())
+        }
     }
 
     @Test
@@ -133,5 +148,51 @@ class GameLogicUnitTest {
             allPlayersInSafeArena = true
         )
         assertEquals(null, ready)
+    }
+
+    @Test
+    fun `camera scan mode skips GPS geofence check while preserving calibration and readiness gates`() {
+        val uncalibrated = GameRulesMath.validateMatchStart(
+            arenaCalibrated = false,
+            playerCount = 2,
+            allPlayersReady = true,
+            allPlayersInSafeArena = false,
+            entryMode = "CAMERA_SCAN"
+        )
+        assertTrue(uncalibrated != null && uncalibrated.contains("مسح الساحة"))
+
+        val unreadyScan = GameRulesMath.validateMatchStart(
+            arenaCalibrated = true,
+            playerCount = 2,
+            allPlayersReady = false,
+            allPlayersInSafeArena = false,
+            entryMode = "CAMERA_SCAN"
+        )
+        assertTrue(unreadyScan != null && unreadyScan.contains("الجاهزية"))
+
+        val readyScan = GameRulesMath.validateMatchStart(
+            arenaCalibrated = true,
+            playerCount = 2,
+            allPlayersReady = true,
+            allPlayersInSafeArena = false,
+            entryMode = "CAMERA_SCAN"
+        )
+        assertEquals(null, readyScan)
+    }
+
+    @Test
+    fun `gps accuracy buffer allows realistic indoor drift up to 40m clamp`() {
+        val arenaLat = 30.0444
+        val arenaLng = 31.2357
+        // ~67m north of center: outside 50m without accuracy buffer, inside with 25m accuracy buffer
+        val testLat = 30.0450
+        assertFalse(GameRulesMath.isWithinSafeArena(testLat, arenaLng, arenaLat, arenaLng, 50.0))
+        val (withinWithBuffer, dist1) = GameRulesMath.isWithinArenaWithAccuracy(testLat, arenaLng, arenaLat, arenaLng, 50.0, 25.0)
+        assertTrue(withinWithBuffer)
+        assertTrue(dist1 > 50.0 && dist1 < 75.0)
+        // ~111m north: still outside even when accuracy buffer clamps at 40m
+        val (withinClamped, dist2) = GameRulesMath.isWithinArenaWithAccuracy(30.0454, arenaLng, arenaLat, arenaLng, 50.0, 120.0)
+        assertFalse(withinClamped)
+        assertTrue(dist2 > 90.0)
     }
 }

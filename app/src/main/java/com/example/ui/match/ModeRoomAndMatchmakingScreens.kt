@@ -64,8 +64,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ar.ArCoreSupportStatus
-import com.example.ar.GpsFix
+import android.provider.Settings
+import androidx.compose.material.icons.filled.CameraAlt
+import com.example.ar.ArCoreHelper
+import com.example.ar.ArCoreStatus
+import com.example.ar.GpsHardwareStatus
+import com.example.ar.GpsReading
+import com.example.data.model.ArenaEntryMode
 import com.example.data.model.GameMode
 import com.example.data.model.GameRoom
 import com.example.data.model.MovementMode
@@ -74,6 +79,8 @@ import com.example.data.model.RoomPlayer
 import com.example.data.model.TeamFormation
 import com.example.data.model.TeamSide
 import com.example.data.repository.GameRulesMath
+import com.example.ui.auth.findActivity
+import java.util.Locale
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TacticalAvatarBadge
 import com.example.ui.components.TacticalEmptyState
@@ -140,14 +147,14 @@ fun ModeSelectScreen(
                                 Text(mode.labelAr, style = MaterialTheme.typography.titleMedium, color = if (active) TacticalGold else PureWhite)
                                 Text(mode.wireValue.replace('_', ' '), fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = MutedSilver)
                                 Spacer(Modifier.height(4.dp))
-                                Text(mode.subtitleAr, style = MaterialTheme.typography.labelSmall, color = PureWhite.copy(alpha = 0.85f), maxLines = 2)
+                                Text(mode.descriptionAr, style = MaterialTheme.typography.labelSmall, color = PureWhite.copy(alpha = 0.85f), maxLines = 2)
                             }
                         }
                     }
                 }
 
                 Text("التشكيلة", style = MaterialTheme.typography.labelLarge, color = TacticalGold)
-                val options = if (selectedMode == GameMode.TEAM_BATTLE) TeamFormation.teamFormations else TeamFormation.brFormations
+                val options = if (selectedMode == GameMode.TEAM_BATTLE) TeamFormation.teamFormations else TeamFormation.battleRoyaleFormations
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     options.forEach { fmt ->
                         val active = selectedFormation == fmt
@@ -250,13 +257,17 @@ fun CreateRoomScreen(
     formation: TeamFormation,
     roundMinutes: Int,
     totalRounds: Int,
-    gpsFix: GpsFix?,
+    entryMode: ArenaEntryMode,
+    gpsFix: GpsReading?,
+    gpsHwStatus: GpsHardwareStatus,
     hasLocationPermission: Boolean,
     isBusy: Boolean,
+    onEntryModeChange: (ArenaEntryMode) -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onCreate: (name: String, radiusMeters: Double) -> Unit,
+    onCreate: (name: String, radiusMeters: Double, entryMode: ArenaEntryMode) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var roomName by remember { mutableStateOf("") }
     var radiusMeters by remember { mutableFloatStateOf(45f) }
 
@@ -277,7 +288,10 @@ fun CreateRoomScreen(
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, SteelBorder)
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = roomName,
                         onValueChange = { roomName = it.take(40) },
@@ -293,30 +307,53 @@ fun CreateRoomScreen(
                         modifier = Modifier.fillMaxWidth().testTag("create_room_name_input")
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(DarkEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .border(1.dp, TacticalGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = TacticalGold, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "غرفة خاصة للأصدقاء فقط: لا يُسمح بانضمام غرباء أو لاعبين من خارج ساحة اللعب.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PureWhite
-                        )
+                    Text("طريقة دخول المباراة", style = MaterialTheme.typography.labelLarge, color = TacticalGold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ArenaEntryMode.entries.forEach { em ->
+                            val active = entryMode == em
+                            Surface(
+                                color = if (active) DarkEmerald else GunmetalCard,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(if (active) 2.dp else 1.dp, if (active) TacticalGold else SteelBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onEntryModeChange(em) }
+                                    .testTag("entry_mode_${em.wireValue}")
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(em.labelAr, style = MaterialTheme.typography.labelLarge, color = if (active) TacticalGold else PureWhite)
+                                    Text(em.descAr, style = MaterialTheme.typography.labelSmall, color = MutedSilver, maxLines = 3)
+                                }
+                            }
+                        }
                     }
 
-                    Text("نصف قطر الساحة الآمنة: ${radiusMeters.toInt()} متر", style = MaterialTheme.typography.labelLarge, color = TacticalGold)
-                    Slider(
-                        value = radiusMeters,
-                        onValueChange = { radiusMeters = it },
-                        valueRange = 15f..150f,
-                        colors = SliderDefaults.colors(thumbColor = TacticalGold, activeTrackColor = HealthGreen)
-                    )
+                    if (entryMode == ArenaEntryMode.GPS_AR) {
+                        Text("نصف قطر الساحة الآمنة: ${radiusMeters.toInt()} متر", style = MaterialTheme.typography.labelLarge, color = TacticalGold)
+                        Slider(
+                            value = radiusMeters,
+                            onValueChange = { radiusMeters = it },
+                            valueRange = 15f..150f,
+                            colors = SliderDefaults.colors(thumbColor = TacticalGold, activeTrackColor = HealthGreen)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(IceBlueGloo.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                                .border(1.dp, IceBlueGloo.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = IceBlueGloo, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "بعد إنشاء الغرفة سيفتح مسح الكاميرا مباشرة لضبط حدود الساحة ومواقع اللاعبين بدون GPS.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PureWhite
+                            )
+                        }
+                    }
                 }
             }
 
@@ -331,29 +368,54 @@ fun CreateRoomScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.GpsFixed, contentDescription = null, tint = if (gpsFix != null) HealthGreen else TacticalGold)
-                            Text("التحقق من موقع الساحة (GPS)", style = MaterialTheme.typography.titleMedium, color = PureWhite)
-                        }
-                        if (gpsFix != null) {
-                            Text(
-                                "تم التقاط موقع الساحة بنجاح\nخط العرض: ${"%.5f".format(gpsFix.lat)} • خط الطول: ${"%.5f".format(gpsFix.lng)}\nالدقة: ±${gpsFix.accuracyMeters.toInt()} م",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = HealthGreen
-                            )
-                        } else if (!hasLocationPermission) {
-                            Text("اسمح بإذن الموقع أثناء المباراة فقط لربط اللاعبين بنفس الساحة الآمنة.", style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
-                            TacticalPrimaryButton("منح إذن الموقع", onClick = onRequestLocationPermission, icon = Icons.Default.GpsFixed)
+                        if (entryMode == ArenaEntryMode.GPS_AR) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.GpsFixed, contentDescription = null, tint = if (gpsFix?.hasFix == true) HealthGreen else TacticalGold)
+                                Text("التحقق من موقع الساحة (GPS)", style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                            }
+                            if (gpsFix?.hasFix == true) {
+                                Text(
+                                    "تم التقاط موقع الساحة بنجاح\nخط العرض: ${String.format(Locale.ROOT, "%.5f", gpsFix.lat)} • خط الطول: ${String.format(Locale.ROOT, "%.5f", gpsFix.lng)}\nالدقة: ±${gpsFix.accuracyMeters.toInt()} م (${gpsFix.provider})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HealthGreen
+                                )
+                            } else if (!hasLocationPermission) {
+                                Text(gpsHwStatus.diagnosticMessageAr, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
+                                TacticalPrimaryButton("منح إذن الموقع", onClick = onRequestLocationPermission, icon = Icons.Default.GpsFixed)
+                            } else if (!gpsHwStatus.locationServicesEnabled) {
+                                Text(gpsHwStatus.diagnosticMessageAr, style = MaterialTheme.typography.bodyMedium, color = DangerRed)
+                                TacticalPrimaryButton(
+                                    text = "فتح إعدادات الموقع (GPS)",
+                                    icon = Icons.Default.GpsFixed,
+                                    containerColor = CharcoalSurface,
+                                    borderColor = DangerRed,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                        }
+                                    }
+                                )
+                            } else {
+                                Text(gpsFix?.errorAr ?: "جاري التقاط إشارة GPS... يمكنك إنشاء الغرفة ومعايرتها من الداخل أو اختيار وضع مسح الكاميرا.", style = MaterialTheme.typography.bodyMedium, color = TacticalGold)
+                            }
                         } else {
-                            Text("جاري تحديد موقع الساحة... يمكنك إنشاء الغرفة ومعايرتها من الداخل.", style = MaterialTheme.typography.bodyMedium, color = TacticalGold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = HealthGreen)
+                                Text("وضع مسح الكاميرا نشط", style = MaterialTheme.typography.titleMedium, color = HealthGreen)
+                            }
+                            Text(
+                                "لا يتطلب GPS للانضمام أو بدء المباراة. الخصوصية محفوظة: لا يتم تسجيل صور ولا تعرّف على الوجوه.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PureWhite
+                            )
                         }
                     }
 
                     TacticalPrimaryButton(
-                        text = if (isBusy) "جاري الإنشاء..." else "إنشاء الغرفة وتوليد الرمز",
+                        text = if (isBusy) "جاري الإنشاء..." else if (entryMode == ArenaEntryMode.CAMERA_SCAN) "إنشاء الغرفة وفتح المسح" else "إنشاء الغرفة وتوليد الرمز",
                         icon = Icons.Default.AddCircle,
                         enabled = !isBusy,
-                        onClick = { onCreate(roomName, radiusMeters.toDouble()) },
+                        onClick = { onCreate(roomName, radiusMeters.toDouble(), entryMode) },
                         modifier = Modifier.fillMaxWidth().testTag("confirm_create_room_button")
                     )
                 }
@@ -365,13 +427,15 @@ fun CreateRoomScreen(
 @Composable
 fun JoinRoomScreen(
     myRooms: List<GameRoom>,
-    gpsFix: GpsFix?,
+    gpsFix: GpsReading?,
+    gpsHwStatus: GpsHardwareStatus,
     hasLocationPermission: Boolean,
     isBusy: Boolean,
     onRequestLocationPermission: () -> Unit,
     onJoin: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var code by remember { mutableStateOf("") }
 
     Column(
@@ -380,7 +444,7 @@ fun JoinRoomScreen(
             .background(ObsidianBlack)
             .safeDrawingPadding()
     ) {
-        TacticalTopBar(title = "الانضمام إلى غرفة", subtitle = "أدخل رمز الغرفة المكون من 6 أحرف للانضمام لنفس الساحة", onBack = onBack)
+        TacticalTopBar(title = "الانضمام إلى غرفة", subtitle = "أدخل رمز الغرفة المكون من 6 أحرف — يدعم GPS+AR ووضع مسح الكاميرا", onBack = onBack)
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -391,12 +455,12 @@ fun JoinRoomScreen(
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, TacticalGold.copy(alpha = 0.6f))
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Default.Key, contentDescription = null, tint = IceBlueGloo, modifier = Modifier.size(34.dp))
                     Text("رمز الدخول الفريد", style = MaterialTheme.typography.titleMedium, color = PureWhite)
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { code = it.uppercase().take(12) },
+                        onValueChange = { code = it.uppercase(Locale.ROOT).take(12) },
                         placeholder = { Text("مثال: AR7788") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -407,7 +471,7 @@ fun JoinRoomScreen(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("join_room_code_input")
                     )
-                    if (gpsFix != null) {
+                    if (gpsFix?.hasFix == true) {
                         Text(
                             text = "GPS جاهز للتحقق (±${gpsFix.accuracyMeters.toInt()}م)",
                             style = MaterialTheme.typography.labelSmall,
@@ -415,16 +479,27 @@ fun JoinRoomScreen(
                         )
                     } else if (!hasLocationPermission) {
                         TacticalPrimaryButton(
-                            text = "تفعيل GPS قبل الانضمام",
+                            text = "تفعيل إذن الموقع (لغرف GPS)",
                             icon = Icons.Default.GpsFixed,
                             containerColor = GunmetalCard,
                             borderColor = TacticalGold,
                             onClick = onRequestLocationPermission,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    } else if (!gpsHwStatus.locationServicesEnabled) {
+                        TacticalPrimaryButton(
+                            text = "تشغيل GPS من إعدادات الهاتف",
+                            icon = Icons.Default.GpsFixed,
+                            containerColor = GunmetalCard,
+                            borderColor = DangerRed,
+                            onClick = {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     } else {
                         Text(
-                            text = "جاري التقاط موقعك للتحقق من حدود الساحة...",
+                            text = gpsFix?.errorAr ?: "جاري التقاط موقعك (يمكنك الدخول فورًا لغرف مسح الكاميرا)",
                             style = MaterialTheme.typography.labelSmall,
                             color = TacticalGold
                         )
@@ -467,14 +542,16 @@ fun RoomLobbyScreen(
     room: GameRoom,
     players: List<RoomPlayer>,
     myUid: String,
-    arStatus: ArCoreSupportStatus,
-    gpsFix: GpsFix?,
+    arStatus: ArCoreStatus,
+    gpsFix: GpsReading?,
     chatMessages: List<RoomChatMessage> = emptyList(),
     onSendChatMessage: (String) -> Unit = {},
     onToggleMicMuted: (Boolean) -> Unit = {},
     onToggleReady: (Boolean) -> Unit,
     onAssignTeam: (String, TeamSide) -> Unit,
     onCalibrateArena: (Double, Double, Double, String) -> Unit,
+    onOpenCameraScan: () -> Unit = {},
+    onSwitchEntryMode: (ArenaEntryMode) -> Unit = {},
     onMissingGpsWarning: () -> Unit,
     onOpenFriendsInvite: () -> Unit,
     onStartMatch: () -> Unit,
@@ -484,6 +561,7 @@ fun RoomLobbyScreen(
     var showChat by remember { mutableStateOf(false) }
     val isHost = room.hostUid == myUid
     val myPlayer = players.firstOrNull { it.playerUid == myUid }
+    val entryMode = ArenaEntryMode.fromWire(room.entryMode)
     val alphaPlayers = players.filter { it.team == TeamSide.ALPHA.wireValue || it.team == TeamSide.SOLO.wireValue }
     val bravoPlayers = players.filter { it.team == TeamSide.BRAVO.wireValue }
     val formation = TeamFormation.fromCode(room.formation)
@@ -491,7 +569,8 @@ fun RoomLobbyScreen(
         arenaCalibrated = room.arenaCalibrated,
         playerCount = players.size,
         allPlayersReady = players.all { it.ready },
-        allPlayersInSafeArena = players.all { it.inSafeArena }
+        allPlayersInSafeArena = players.all { it.inSafeArena },
+        entryMode = room.entryMode
     )
 
     Box(
@@ -586,10 +665,27 @@ fun RoomLobbyScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, tint = TacticalGold, modifier = Modifier.size(18.dp))
-                            Text("مرجع QR: ${room.arenaAnchorCode}", fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = TacticalGold)
+                            Icon(
+                                imageVector = if (entryMode == ArenaEntryMode.CAMERA_SCAN) Icons.Default.CameraAlt else Icons.Default.QrCode2,
+                                contentDescription = null,
+                                tint = TacticalGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text("${entryMode.labelAr} • ${room.arenaAnchorCode}", fontFamily = ChakraPetchFontFamily, fontSize = 10.sp, color = TacticalGold, maxLines = 1)
                         }
-                        Text(arStatus.labelAr, style = MaterialTheme.typography.labelSmall, color = if (arStatus.compatible) HealthGreen else TacticalGold)
+                        Text(arStatus.messageAr, style = MaterialTheme.typography.labelSmall, color = if (arStatus.installed) HealthGreen else TacticalGold)
+
+                        if (arStatus.supported && arStatus.needsUpdate) {
+                            TacticalPrimaryButton(
+                                text = "تثبيت/تحديث خدمات AR",
+                                containerColor = GunmetalCard,
+                                borderColor = TacticalGold,
+                                onClick = {
+                                    context.findActivity()?.let { ArCoreHelper.requestInstallOrUpdate(it) }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         // Strict Start Requirements Checklist
                         Column(
@@ -601,27 +697,53 @@ fun RoomLobbyScreen(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             RequirementRow("لاعبان على الأقل (${players.size}/${room.maxPlayers})", players.size >= 2)
-                            RequirementRow("معايرة GPS + QR للساحة", room.arenaCalibrated)
+                            RequirementRow(
+                                if (entryMode == ArenaEntryMode.CAMERA_SCAN) "إتمام مسح الساحة بالكاميرا" else "معايرة GPS + QR للساحة",
+                                room.arenaCalibrated
+                            )
                             RequirementRow("جاهزية جميع اللاعبين", players.isNotEmpty() && players.all { it.ready })
-                            RequirementRow("الجميع داخل الساحة الآمنة", players.isNotEmpty() && players.all { it.inSafeArena })
+                            if (entryMode == ArenaEntryMode.GPS_AR) {
+                                RequirementRow("الجميع داخل الساحة الآمنة", players.isNotEmpty() && players.all { it.inSafeArena })
+                            }
                         }
 
-                        TacticalPrimaryButton(
-                            text = "معايرة الساحة (GPS+QR)",
-                            icon = Icons.Default.GpsFixed,
-                            containerColor = GunmetalCard,
-                            borderColor = IceBlueGloo,
-                            onClick = {
-                                val lat = gpsFix?.lat ?: room.arenaLat
-                                val lng = gpsFix?.lng ?: room.arenaLng
-                                if (lat == 0.0 && lng == 0.0) {
-                                    onMissingGpsWarning()
-                                } else {
-                                    onCalibrateArena(lat, lng, room.arenaRadiusMeters, "QR-${room.roomCode}")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("lobby_calibrate_button")
-                        )
+                        if (entryMode == ArenaEntryMode.CAMERA_SCAN) {
+                            TacticalPrimaryButton(
+                                text = "مسح الساحة بالكاميرا",
+                                icon = Icons.Default.CameraAlt,
+                                containerColor = GunmetalCard,
+                                borderColor = IceBlueGloo,
+                                onClick = onOpenCameraScan,
+                                modifier = Modifier.fillMaxWidth().testTag("lobby_camera_scan_button")
+                            )
+                        } else {
+                            TacticalPrimaryButton(
+                                text = "معايرة الساحة (GPS+QR)",
+                                icon = Icons.Default.GpsFixed,
+                                containerColor = GunmetalCard,
+                                borderColor = IceBlueGloo,
+                                onClick = {
+                                    val lat = if (gpsFix?.hasFix == true) gpsFix.lat else room.arenaLat
+                                    val lng = if (gpsFix?.hasFix == true) gpsFix.lng else room.arenaLng
+                                    if (lat == 0.0 && lng == 0.0) {
+                                        onMissingGpsWarning()
+                                    } else {
+                                        onCalibrateArena(lat, lng, room.arenaRadiusMeters, "QR-${room.roomCode}")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("lobby_calibrate_button")
+                            )
+                        }
+                        if (isHost) {
+                            val altMode = if (entryMode == ArenaEntryMode.GPS_AR) ArenaEntryMode.CAMERA_SCAN else ArenaEntryMode.GPS_AR
+                            TacticalPrimaryButton(
+                                text = "التبديل إلى ${if (altMode == ArenaEntryMode.CAMERA_SCAN) "مسح الكاميرا" else "وضع GPS+AR"}",
+                                containerColor = CharcoalSurface,
+                                borderColor = SteelBorder,
+                                onClick = { onSwitchEntryMode(altMode) },
+                                modifier = Modifier.fillMaxWidth().testTag("lobby_switch_entry_mode_button")
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TacticalPrimaryButton(
                                 text = "دعوة صديق",

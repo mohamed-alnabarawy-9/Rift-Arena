@@ -46,15 +46,21 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ar.ArCoreHelper
-import com.example.ar.GpsFix
+import com.example.ar.GpsReading
+import com.example.ar.checkGpsHardwareStatus
 import com.example.ar.observeForegroundLocation
+import com.example.data.model.ArenaEntryMode
 import com.example.data.model.MovementMode
+import com.example.data.model.PlayerPresenceStatus
 import com.example.data.model.RoomPlayer
 import com.example.data.model.UiState
 import com.example.data.preferences.SettingsRepository
@@ -67,6 +73,7 @@ import com.example.ui.lobby.FutureUpdatesScreen
 import com.example.ui.lobby.HomeLobbyScreen
 import com.example.ui.lobby.InvitesInboxScreen
 import com.example.ui.match.ArBattleScreen
+import com.example.ui.match.CameraScanCalibrationScreen
 import com.example.ui.match.CreateRoomScreen
 import com.example.ui.match.JoinRoomScreen
 import com.example.ui.match.ModeSelectScreen
@@ -153,6 +160,7 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val friendsState by viewModel.friendsState.collectAsStateWithLifecycle()
     val invitesState by viewModel.invitesState.collectAsStateWithLifecycle()
+    val sentInvites by viewModel.sentInvites.collectAsStateWithLifecycle()
     val historyState by viewModel.matchHistoryState.collectAsStateWithLifecycle()
     val myRoomsState by viewModel.myRoomsState.collectAsStateWithLifecycle()
     val friendStatuses by viewModel.friendStatuses.collectAsStateWithLifecycle()
@@ -161,9 +169,11 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedMode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val selectedFormation by viewModel.selectedFormation.collectAsStateWithLifecycle()
+    val selectedEntryMode by viewModel.selectedEntryMode.collectAsStateWithLifecycle()
     val roundMinutes by viewModel.selectedRoundMinutes.collectAsStateWithLifecycle()
     val totalRounds by viewModel.selectedTotalRounds.collectAsStateWithLifecycle()
     val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
+    val activeRoomCode by viewModel.activeRoomCode.collectAsStateWithLifecycle()
     val roomPlayers by viewModel.roomPlayers.collectAsStateWithLifecycle()
     val glooWalls by viewModel.glooWalls.collectAsStateWithLifecycle()
     val ammoCrates by viewModel.ammoCrates.collectAsStateWithLifecycle()
@@ -174,30 +184,79 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
     val searchFeedback by viewModel.searchFeedback.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
-    val arStatus = remember(context) { ArCoreHelper.checkAvailability(context) }
+    var arStatus by remember(context) { mutableStateOf(ArCoreHelper.checkAvailability(context)) }
+    LaunchedEffect(arStatus.checking) {
+        if (arStatus.checking) {
+            repeat(5) {
+                delay(400L)
+                val updated = ArCoreHelper.checkAvailability(context)
+                arStatus = updated
+                if (!updated.checking) return@LaunchedEffect
+            }
+        }
+    }
 
+    var gpsHwStatus by remember(context) { mutableStateOf(checkGpsHardwareStatus(context)) }
     var hasLocationPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         )
     }
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { map ->
         hasLocationPermission = map[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             map[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        gpsHwStatus = checkGpsHardwareStatus(context)
     }
 
-    // Foreground GPS is active on room creation, join verification, lobby calibration, or active AR match
+    // Real-time online/offline/in-room/in-match presence & hardware refresh on resume
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, screen, activeRoom?.roomCode) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    gpsHwStatus = checkGpsHardwareStatus(context)
+                    hasLocationPermission = gpsHwStatus.hasFinePermission || gpsHwStatus.hasCoarsePermission
+                    arStatus = ArCoreHelper.checkAvailability(context)
+                    val targetPresence = when {
+                        screen == AppScreen.AR_BATTLE -> PlayerPresenceStatus.IN_MATCH
+                        activeRoom != null -> PlayerPresenceStatus.IN_ROOM
+                        else -> PlayerPresenceStatus.ONLINE
+                    }
+                    viewModel.updatePresence(targetPresence)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.updatePresence(PlayerPresenceStatus.OFFLINE)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(screen, activeRoom?.roomCode) {
+        val targetPresence = when {
+            screen == AppScreen.AR_BATTLE -> PlayerPresenceStatus.IN_MATCH
+            activeRoom != null -> PlayerPresenceStatus.IN_ROOM
+            else -> PlayerPresenceStatus.ONLINE
+        }
+        viewModel.updatePresence(targetPresence)
+    }
+
+    // Foreground GPS is active on room creation, join verification, invites acceptance, lobby calibration, or active AR match
     val needsGps = screen == AppScreen.CREATE_ROOM ||
         screen == AppScreen.JOIN_ROOM ||
+        screen == AppScreen.INVITES ||
         screen == AppScreen.ROOM_LOBBY ||
         screen == AppScreen.AR_BATTLE
-    var latestGps by remember { mutableStateOf<GpsFix?>(null) }
+    var latestGps by remember { mutableStateOf<GpsReading?>(null) }
     LaunchedEffect(needsGps, hasLocationPermission) {
         if (needsGps && hasLocationPermission) {
-            observeForegroundLocation(context).collect { fix ->
+            observeForegroundLocation(context, enabled = true).collect { fix ->
                 latestGps = fix
-                if (screen == AppScreen.AR_BATTLE) {
-                    viewModel.syncLocationInArena(fix.lat, fix.lng)
+                if (fix.hasFix && (screen == AppScreen.ROOM_LOBBY || screen == AppScreen.AR_BATTLE)) {
+                    viewModel.syncLocationInArena(fix.lat, fix.lng, fix.accuracyMeters.toDouble())
                 }
             }
         }
@@ -273,8 +332,8 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.HOME -> HomeLobbyScreen(
                             profile = profile,
                             pendingInvitesCount = invites.size,
-                            arSupportLabel = arStatus.labelAr,
-                            arCompatible = arStatus.compatible,
+                            arSupportLabel = arStatus.messageAr,
+                            arCompatible = arStatus.installed,
                             onNavigate = { viewModel.navigate(it) }
                         )
 
@@ -296,19 +355,24 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                             formation = selectedFormation,
                             roundMinutes = roundMinutes,
                             totalRounds = totalRounds,
+                            entryMode = selectedEntryMode,
                             gpsFix = latestGps,
+                            gpsHwStatus = gpsHwStatus,
                             hasLocationPermission = hasLocationPermission,
                             isBusy = isBusy,
+                            onEntryModeChange = { viewModel.setEntryMode(it) },
                             onRequestLocationPermission = {
                                 locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                             },
-                            onCreate = { name, radius ->
+                            onCreate = { name, radius, mode ->
                                 viewModel.createRoom(
                                     host = profile,
                                     roomName = name,
-                                    arenaLat = latestGps?.lat ?: 0.0,
-                                    arenaLng = latestGps?.lng ?: 0.0,
-                                    radiusMeters = radius
+                                    arenaLat = if (latestGps?.hasFix == true) latestGps?.lat ?: 0.0 else 0.0,
+                                    arenaLng = if (latestGps?.hasFix == true) latestGps?.lng ?: 0.0 else 0.0,
+                                    radiusMeters = radius,
+                                    entryMode = mode,
+                                    gpsAccuracyMeters = latestGps?.accuracyMeters?.toDouble() ?: 0.0
                                 )
                             },
                             onBack = { viewModel.navigate(AppScreen.HOME) }
@@ -317,13 +381,20 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.JOIN_ROOM -> JoinRoomScreen(
                             myRooms = myRooms,
                             gpsFix = latestGps,
+                            gpsHwStatus = gpsHwStatus,
                             hasLocationPermission = hasLocationPermission,
                             isBusy = isBusy,
                             onRequestLocationPermission = {
                                 locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                             },
                             onJoin = { code ->
-                                viewModel.joinRoom(code, profile, latestGps?.lat ?: 0.0, latestGps?.lng ?: 0.0)
+                                viewModel.joinRoom(
+                                    code,
+                                    profile,
+                                    if (latestGps?.hasFix == true) latestGps?.lat ?: 0.0 else 0.0,
+                                    if (latestGps?.hasFix == true) latestGps?.lng ?: 0.0 else 0.0,
+                                    latestGps?.accuracyMeters?.toDouble() ?: 0.0
+                                )
                             },
                             onBack = { viewModel.navigate(AppScreen.HOME) }
                         )
@@ -331,7 +402,16 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.ROOM_LOBBY -> {
                             val room = activeRoom
                             if (room == null) {
-                                LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                if (activeRoomCode != null) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            CircularProgressIndicator(color = TacticalGold)
+                                            Text("جاري مزامنة بيانات الغرفة...", color = PureWhite, style = MaterialTheme.typography.bodyLarge)
+                                        }
+                                    }
+                                } else {
+                                    LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                }
                             } else {
                                 RoomLobbyScreen(
                                     room = room,
@@ -347,6 +427,8 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     onCalibrateArena = { lat, lng, rad, anchor ->
                                         viewModel.calibrateArena(lat, lng, rad, anchor)
                                     },
+                                    onOpenCameraScan = { viewModel.navigate(AppScreen.CAMERA_SCAN) },
+                                    onSwitchEntryMode = { mode -> viewModel.switchRoomEntryMode(mode) },
                                     onMissingGpsWarning = {
                                         viewModel.showBanner("يرجى تفعيل إذن الموقع (GPS) وانتظار التقاط الإحداثيات قبل المعايرة.")
                                     },
@@ -357,10 +439,39 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                             }
                         }
 
+                        AppScreen.CAMERA_SCAN -> {
+                            val room = activeRoom
+                            if (room == null) {
+                                if (activeRoomCode != null) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = TacticalGold)
+                                    }
+                                } else {
+                                    LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                }
+                            } else {
+                                CameraScanCalibrationScreen(
+                                    room = room,
+                                    players = roomPlayers,
+                                    isBusy = isBusy,
+                                    onConfirmCalibration = { w, d, markers ->
+                                        viewModel.confirmCameraScanArena(w, d, markers)
+                                    },
+                                    onBack = { viewModel.navigate(AppScreen.ROOM_LOBBY) }
+                                )
+                            }
+                        }
+
                         AppScreen.AR_BATTLE -> {
                             val room = activeRoom
                             if (room == null) {
-                                LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                if (activeRoomCode != null) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = TacticalGold)
+                                    }
+                                } else {
+                                    LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                }
                             } else {
                                 val fallbackPlayer = myRoomPlayer ?: RoomPlayer(
                                     playerUid = currentUserId,
@@ -388,6 +499,9 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     onClaimAmmoCrate = { crate -> viewModel.claimAmmoCrate(crate, fallbackPlayer) },
                                     onToggleVoiceMute = { muted -> viewModel.toggleVoiceMute(muted) },
                                     onMicSpeakingChanged = { speaking -> viewModel.updateMicSpeaking(speaking) },
+                                    onSyncSpatialPose = { heading ->
+                                        viewModel.syncSpatialPose(heading, arStatus.wireCode)
+                                    },
                                     chatMessages = chatMessages,
                                     onSendChatMessage = { text -> viewModel.sendChatMessage(profile, text) },
                                     onRequestPause = { viewModel.requestGlobalPause(fallbackPlayer) },
@@ -413,15 +527,27 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                             FriendsScreen(
                                 myProfile = profile,
                                 friends = friends,
+                                incomingInvites = invites,
+                                sentInvites = sentInvites,
                                 friendStatuses = friendStatuses,
                                 searchResult = searchResult,
                                 searchFeedback = searchFeedback,
                                 onSearch = { viewModel.searchFriend(it) },
-                            onAddFriend = { uid -> viewModel.sendFriendRequest(profile, uid) },
-                            onRemoveFriend = { uid -> viewModel.removeFriend(uid) },
-                            onInviteFriendToRoom = if (activeRoom != null) {
-                                { fUid -> viewModel.sendRoomInvite(profile, fUid) }
-                            } else null,
+                                onAddFriend = { uid -> viewModel.sendFriendRequest(profile, uid) },
+                                onRespondInvite = { inv, accept ->
+                                    viewModel.respondInvite(
+                                        inv,
+                                        accept,
+                                        profile,
+                                        if (latestGps?.hasFix == true) latestGps?.lat ?: 0.0 else 0.0,
+                                        if (latestGps?.hasFix == true) latestGps?.lng ?: 0.0 else 0.0,
+                                        latestGps?.accuracyMeters?.toDouble() ?: 0.0
+                                    )
+                                },
+                                onRemoveFriend = { uid -> viewModel.removeFriend(uid) },
+                                onInviteFriendToRoom = if (activeRoom != null) {
+                                    { fUid -> viewModel.sendRoomInvite(profile, fUid) }
+                                } else null,
                                 onBack = {
                                     if (activeRoom != null) viewModel.navigate(AppScreen.ROOM_LOBBY)
                                     else viewModel.navigate(AppScreen.HOME)
@@ -432,7 +558,14 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.INVITES -> InvitesInboxScreen(
                             invites = invites,
                             onRespond = { inv, accept ->
-                                viewModel.respondInvite(inv, accept, profile, latestGps?.lat ?: 0.0, latestGps?.lng ?: 0.0)
+                                viewModel.respondInvite(
+                                    inv,
+                                    accept,
+                                    profile,
+                                    if (latestGps?.hasFix == true) latestGps?.lat ?: 0.0 else 0.0,
+                                    if (latestGps?.hasFix == true) latestGps?.lng ?: 0.0 else 0.0,
+                                    latestGps?.accuracyMeters?.toDouble() ?: 0.0
+                                )
                             },
                             onBack = { viewModel.navigate(AppScreen.HOME) }
                         )

@@ -1,8 +1,10 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.data.model.AmmoCrate
+import com.example.data.model.ArenaEntryMode
 import com.example.data.model.FriendEntry
 import com.example.data.model.GameMode
 import com.example.data.model.GameRoom
@@ -12,9 +14,11 @@ import com.example.data.model.MatchEvent
 import com.example.data.model.MatchHistoryEntry
 import com.example.data.model.MovementMode
 import com.example.data.model.PlayerCard
+import com.example.data.model.PlayerPresenceStatus
 import com.example.data.model.RoomChatMessage
 import com.example.data.model.RoomPlayer
 import com.example.data.model.RoomStatus
+import com.example.data.model.ScannedMarker
 import com.example.data.model.TeamFormation
 import com.example.data.model.TeamSide
 import com.example.data.model.UserProfile
@@ -29,9 +33,14 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Locale
 import java.util.UUID
+
+private const val TAG_REPO = "RiftArenaRepo"
 
 class BattleRepository(
     private val db: FirebaseFirestore,
@@ -109,10 +118,10 @@ class BattleRepository(
                     "roundsPlayed" to 0L,
                     "performancePoints" to 0L,
                     "bestScore" to 0L,
-                    "primaryWeaponId" to "pulse_pistol",
-                    "secondaryWeaponId" to "burst_blaster",
+                    "primaryWeaponId" to "m4_vanguard",
+                    "secondaryWeaponId" to "deagle_apex",
                     "movementMode" to movementMode.wireValue,
-                    "status" to "ONLINE",
+                    "status" to PlayerPresenceStatus.ONLINE.wireValue,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -205,6 +214,74 @@ class BattleRepository(
                     .filter { it.status == "PENDING" }
             }
 
+    fun observeSentInvites(userId: String): Flow<List<Invite>> =
+        db.collection("invites")
+            .whereEqualTo("fromUid", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Invite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    fun observeFriendStatuses(friendUids: List<String>): Flow<Map<String, String>> {
+        val unique = friendUids.filter { it.isNotBlank() }.distinct().take(20)
+        if (unique.isEmpty()) return flowOf(emptyMap())
+        val flows = unique.map { uid ->
+            db.collection("player_cards").document(uid)
+                .snapshots()
+                .map { snap -> uid to (snap.getString("status") ?: PlayerPresenceStatus.OFFLINE.wireValue) }
+        }
+        return combine(flows) { pairs -> pairs.toMap() }
+    }
+
+    suspend fun updatePresence(status: PlayerPresenceStatus): Result<Unit> =
+        runSafeWrite("presence") { uid ->
+            val payload = mapOf(
+                "status" to status.wireValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                db.collection("users").document(uid).update(payload).await()
+            } catch (_: Exception) {
+                // Profile may not exist yet before registration
+            }
+            try {
+                db.collection("player_cards").document(uid).update(payload).await()
+            } catch (_: Exception) {
+            }
+        }
+
+    suspend fun ensureFriendEntry(
+        friendUid: String,
+        fallbackUsername: String = "صديق",
+        fallbackAvatarId: String = "tactical_1"
+    ): Result<Unit> = runSafeWrite("users/friends/$friendUid") { uid ->
+        val ref = db.collection("users").document(uid).collection("friends").document(friendUid)
+        if (ref.get().await().exists()) return@runSafeWrite
+        var username = fallbackUsername
+        var avatarId = fallbackAvatarId
+        var level = 1L
+        try {
+            val cardSnap = db.collection("player_cards").document(friendUid).get().await()
+            if (cardSnap.exists()) {
+                username = cardSnap.getString("username") ?: username
+                avatarId = cardSnap.getString("avatarId") ?: avatarId
+                level = cardSnap.getLong("level") ?: level
+            }
+        } catch (_: Exception) {
+        }
+        ref.set(
+            mapOf(
+                "friendUid" to friendUid,
+                "friendUsername" to username,
+                "friendAvatarId" to avatarId,
+                "friendLevel" to level,
+                "status" to "ACCEPTED",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
     fun observeMatchHistory(userId: String): Flow<List<MatchHistoryEntry>> =
         db.collection("users").document(userId).collection("match_history")
             .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -261,6 +338,21 @@ class BattleRepository(
     suspend fun sendFriendRequest(sender: UserProfile, targetUid: String): Result<Unit> =
         runSafeWrite("invites") { uid ->
             require(targetUid != uid) { "لا يمكنك إضافة نفسك كصديق" }
+            val existingFriend = db.collection("users").document(uid).collection("friends")
+                .document(targetUid).get().await()
+            if (existingFriend.exists()) {
+                throw IllegalStateException("هذا اللاعب موجود بالفعل في قائمة أصدقائك")
+            }
+            val dupSnap = db.collection("invites")
+                .whereEqualTo("fromUid", uid)
+                .whereEqualTo("toUid", targetUid)
+                .get().await()
+            val alreadyPending = dupSnap.documents.any {
+                it.getString("type") == "FRIEND_REQUEST" && it.getString("status") == "PENDING"
+            }
+            if (alreadyPending) {
+                throw IllegalStateException("تم إرسال طلب صداقة مسبقًا وينتظر القبول")
+            }
             val inviteId = "fr_${uid.take(8)}_${targetUid.take(8)}_${System.currentTimeMillis()}"
             db.collection("invites").document(inviteId).set(
                 mapOf(
@@ -307,18 +399,11 @@ class BattleRepository(
                 )
             ).await()
             if (accept && invite.type == "FRIEND_REQUEST") {
-                db.collection("users").document(uid).collection("friends").document(invite.fromUid)
-                    .set(
-                        mapOf(
-                            "friendUid" to invite.fromUid,
-                            "friendUsername" to invite.fromUsername,
-                            "friendAvatarId" to invite.fromAvatarId,
-                            "friendLevel" to 1L,
-                            "status" to "ACCEPTED",
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                ensureFriendEntry(
+                    friendUid = invite.fromUid,
+                    fallbackUsername = invite.fromUsername,
+                    fallbackAvatarId = invite.fromAvatarId
+                ).getOrThrow()
             }
         }
 
@@ -375,10 +460,12 @@ class BattleRepository(
         formation: TeamFormation,
         roundDurationMinutes: Int,
         totalRounds: Int,
+        entryMode: ArenaEntryMode,
         arenaLat: Double,
         arenaLng: Double,
-        arenaRadiusMeters: Double
-    ): Result<String> {
+        arenaRadiusMeters: Double,
+        gpsAccuracyMeters: Double = 0.0
+    ): Result<GameRoom> {
         val uid = try {
             requireUserId()
         } catch (e: Exception) {
@@ -386,9 +473,10 @@ class BattleRepository(
         }
         val code = GameRulesMath.generateRoomCode()
         val safeName = roomName.trim().ifBlank { "غرفة ${host.username}" }.take(40)
-        val anchorCode = "QR-$code"
-        val calibrated = arenaLat != 0.0 || arenaLng != 0.0
+        val anchorCode = if (entryMode == ArenaEntryMode.CAMERA_SCAN) "SCAN-$code" else "QR-$code"
+        val calibrated = entryMode == ArenaEntryMode.GPS_AR && (arenaLat != 0.0 || arenaLng != 0.0)
         val roomRef = db.collection("rooms").document(code)
+        Log.d(TAG_REPO, "Creating room $code entryMode=${entryMode.wireValue} calibrated=$calibrated lat=$arenaLat lng=$arenaLng acc=$gpsAccuracyMeters")
         return try {
             roomRef.set(
                 mapOf(
@@ -403,9 +491,13 @@ class BattleRepository(
                     "currentRound" to 1L,
                     "roundEndsAtMillis" to 0L,
                     "status" to RoomStatus.LOBBY.wireValue,
-                    "arenaLat" to arenaLat,
-                    "arenaLng" to arenaLng,
+                    "entryMode" to entryMode.wireValue,
+                    "arenaLat" to if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLat,
+                    "arenaLng" to if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLng,
                     "arenaRadiusMeters" to arenaRadiusMeters.coerceIn(5.0, 500.0),
+                    "arenaWidthMeters" to 16.0,
+                    "arenaDepthMeters" to 12.0,
+                    "scannedPlayerCount" to 0L,
                     "arenaAnchorCode" to anchorCode,
                     "arenaCalibrated" to calibrated,
                     "teamAlphaScore" to 0L,
@@ -426,9 +518,30 @@ class BattleRepository(
             } else {
                 TeamSide.ALPHA
             }
-            upsertRoomPlayer(code, uid, host, initialTeam, arenaLat, arenaLng).getOrThrow()
+            upsertRoomPlayer(code, uid, host, initialTeam, arenaLat, arenaLng, gpsAccuracyMeters, true).getOrThrow()
             seedSafeAmmoCrates(code)
-            Result.success(code)
+            updatePresence(PlayerPresenceStatus.IN_ROOM)
+            val createdRoom = GameRoom(
+                docId = code,
+                roomCode = code,
+                name = safeName,
+                hostUid = uid,
+                mode = mode.wireValue,
+                formation = formation.code,
+                maxPlayers = formation.maxPlayers.toLong().coerceIn(2L, 12L),
+                roundDurationMinutes = roundDurationMinutes.toLong(),
+                totalRounds = totalRounds.toLong(),
+                currentRound = 1L,
+                status = RoomStatus.LOBBY.wireValue,
+                entryMode = entryMode.wireValue,
+                arenaLat = if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLat,
+                arenaLng = if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLng,
+                arenaRadiusMeters = arenaRadiusMeters.coerceIn(5.0, 500.0),
+                arenaAnchorCode = anchorCode,
+                arenaCalibrated = calibrated,
+                memberUids = listOf(uid)
+            )
+            Result.success(createdRoom)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -441,9 +554,10 @@ class BattleRepository(
         roomCodeRaw: String,
         profile: UserProfile,
         lat: Double,
-        lng: Double
+        lng: Double,
+        gpsAccuracyMeters: Double = 0.0
     ): Result<GameRoom> {
-        val code = roomCodeRaw.trim().uppercase()
+        val code = roomCodeRaw.trim().uppercase(Locale.ROOT)
         if (code.length < 4) return Result.failure(IllegalArgumentException("رمز الغرفة غير صالح"))
         return try {
             val uid = requireUserId()
@@ -456,28 +570,46 @@ class BattleRepository(
             if (room.status == RoomStatus.FINISHED.wireValue) {
                 return Result.failure(IllegalStateException("هذه المباراة قد انتهت بالفعل"))
             }
-            if (!room.memberUids.contains(uid) && room.memberUids.size >= room.maxPlayers.toInt()) {
+            val alreadyMember = room.memberUids.contains(uid)
+            if (!alreadyMember && room.memberUids.size >= room.maxPlayers.toInt()) {
                 return Result.failure(IllegalStateException("الغرفة ممتلئة"))
             }
-            if (room.arenaCalibrated) {
-                if (lat == 0.0 && lng == 0.0) {
+            val entryMode = ArenaEntryMode.fromWire(room.entryMode)
+            var inSafeArena = true
+            var distanceFromCenter = 0.0
+
+            if (entryMode == ArenaEntryMode.GPS_AR && room.arenaCalibrated && (room.arenaLat != 0.0 || room.arenaLng != 0.0)) {
+                val (inside, dist) = GameRulesMath.isWithinArenaWithAccuracy(
+                    playerLat = lat,
+                    playerLng = lng,
+                    arenaLat = room.arenaLat,
+                    arenaLng = room.arenaLng,
+                    radiusMeters = room.arenaRadiusMeters,
+                    accuracyMeters = gpsAccuracyMeters
+                )
+                Log.d(TAG_REPO, "joinRoom GPS check room=$code inside=$inside dist=${dist.toInt()}m radius=${room.arenaRadiusMeters}m acc=${gpsAccuracyMeters.toInt()}m")
+                if (dist < 0) {
                     return Result.failure(
                         IllegalStateException(
-                            "لا يمكن الدخول: هذه الغرفة تتطلب التحقق من الموقع (GPS) للتأكد من وجودك داخل نفس ساحة اللعب الآمنة."
+                            "هذه الغرفة تستخدم وضع GPS + AR وتتطلب إشارة موقع صالحة. فعّل الموقع (GPS) أو اطلب من المضيف التبديل إلى وضع مسح الكاميرا."
                         )
                     )
                 }
-                val dist = GameRulesMath.haversineDistanceMeters(lat, lng, room.arenaLat, room.arenaLng)
-                if (dist > room.arenaRadiusMeters + 50.0) {
+                val allowJoinBuffer = room.arenaRadiusMeters + gpsAccuracyMeters.coerceIn(0.0, GameRulesMath.MAX_GPS_ACCURACY_BUFFER_METERS) + 45.0
+                if (dist > allowJoinBuffer) {
                     return Result.failure(
                         IllegalStateException(
-                            "لا يمكن الدخول: أنت بعيد عن ساحة اللعب المحددة (${dist.toInt()}م، الحد المسموح ${(room.arenaRadiusMeters + 50.0).toInt()}م). يجب أن يكون جميع اللاعبين في نفس الساحة."
+                            "أنت بعيد عن ساحة اللعب المحددة (${dist.toInt()}م، الحد المسموح ${allowJoinBuffer.toInt()}م). تأكد من تواجدك في نفس الساحة أو استخدم وضع مسح الكاميرا."
                         )
                     )
                 }
+                inSafeArena = inside
+                distanceFromCenter = dist
+            } else {
+                Log.d(TAG_REPO, "joinRoom room=$code entryMode=${entryMode.wireValue} skipping GPS check")
             }
 
-            if (!room.memberUids.contains(uid)) {
+            if (!alreadyMember) {
                 roomRef.update(
                     mapOf(
                         "memberUids" to FieldValue.arrayUnion(uid),
@@ -493,9 +625,25 @@ class BattleRepository(
                 } else {
                     if (room.memberUids.size % 2 == 0) TeamSide.ALPHA else TeamSide.BRAVO
                 }
-                upsertRoomPlayer(code, room.hostUid, profile, team, lat, lng).getOrThrow()
+                upsertRoomPlayer(code, room.hostUid, profile, team, lat, lng, gpsAccuracyMeters, inSafeArena, distanceFromCenter).getOrThrow()
+            } else {
+                // Reconnect cleanly without duplicating membership
+                roomRef.collection("players").document(uid).update(
+                    mapOf(
+                        "connected" to true,
+                        "lat" to lat,
+                        "lng" to lng,
+                        "gpsAccuracyMeters" to gpsAccuracyMeters.coerceAtLeast(0.0),
+                        "distanceFromCenterMeters" to distanceFromCenter,
+                        "inSafeArena" to inSafeArena,
+                        "appStatus" to PlayerPresenceStatus.IN_ROOM.wireValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
-            Result.success(room)
+            updatePresence(PlayerPresenceStatus.IN_ROOM)
+            val updatedMembers = if (alreadyMember) room.memberUids else room.memberUids + uid
+            Result.success(room.copy(memberUids = updatedMembers))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -510,7 +658,10 @@ class BattleRepository(
         profile: UserProfile,
         team: TeamSide,
         lat: Double,
-        lng: Double
+        lng: Double,
+        gpsAccuracyMeters: Double = 0.0,
+        inSafeArena: Boolean = true,
+        distanceFromCenterMeters: Double = 0.0
     ): Result<Unit> = runSafeWrite("rooms/$roomCode/players") { uid ->
         val primary = WeaponsCatalog.byId(profile.primaryWeaponId)
         val secondary = WeaponsCatalog.byId(profile.secondaryWeaponId)
@@ -537,13 +688,19 @@ class BattleRepository(
                     "knivesLeft" to WeaponsCatalog.MAX_KNIVES_PER_ROUND.toLong(),
                     "glooWallsLeft" to WeaponsCatalog.MAX_GLOO_WALLS_PER_ROUND.toLong(),
                     "movementMode" to profile.movementMode,
-                    "inSafeArena" to true,
-                    "distanceFromCenterMeters" to 0.0,
+                    "inSafeArena" to inSafeArena,
+                    "distanceFromCenterMeters" to distanceFromCenterMeters,
                     "lat" to lat,
                     "lng" to lng,
+                    "gpsAccuracyMeters" to gpsAccuracyMeters.coerceAtLeast(0.0),
+                    "relX" to 0.0,
+                    "relZ" to 0.0,
+                    "headingDeg" to 0.0,
+                    "arStatus" to "UNKNOWN",
+                    "appStatus" to PlayerPresenceStatus.IN_ROOM.wireValue,
                     "eliminations" to 0L,
                     "damageDealt" to 0L,
-                    "voiceMuted" to false,
+                    "voiceMuted" to true,
                     "speaking" to false,
                     "lastHitDamage" to 0L,
                     "lastHitAtMillis" to 0L,
@@ -609,6 +766,7 @@ class BattleRepository(
     ): Result<Unit> = runSafeWrite("rooms/$roomCode") {
         db.collection("rooms").document(roomCode).update(
             mapOf(
+                "entryMode" to ArenaEntryMode.GPS_AR.wireValue,
                 "arenaLat" to lat,
                 "arenaLng" to lng,
                 "arenaRadiusMeters" to radiusMeters.coerceIn(5.0, 500.0),
@@ -619,12 +777,62 @@ class BattleRepository(
         ).await()
     }
 
+    suspend fun switchRoomEntryMode(roomCode: String, entryMode: ArenaEntryMode): Result<Unit> =
+        runSafeWrite("rooms/$roomCode") {
+            db.collection("rooms").document(roomCode).update(
+                mapOf(
+                    "entryMode" to entryMode.wireValue,
+                    "arenaCalibrated" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun calibrateCameraScanArena(
+        roomCode: String,
+        widthMeters: Double,
+        depthMeters: Double,
+        markers: List<ScannedMarker>,
+        players: List<RoomPlayer>
+    ): Result<Unit> = runSafeWrite("rooms/$roomCode") {
+        val anchorCode = "SCAN-$roomCode-${System.currentTimeMillis().toString().takeLast(4)}"
+        db.collection("rooms").document(roomCode).update(
+            mapOf(
+                "entryMode" to ArenaEntryMode.CAMERA_SCAN.wireValue,
+                "arenaWidthMeters" to widthMeters.coerceIn(4.0, 200.0),
+                "arenaDepthMeters" to depthMeters.coerceIn(4.0, 200.0),
+                "scannedPlayerCount" to markers.size.toLong().coerceIn(0L, 12L),
+                "arenaAnchorCode" to anchorCode.take(64),
+                "arenaCalibrated" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        // Assign relative coordinates & initial headings to room members from the scan markers
+        players.forEachIndexed { idx, p ->
+            val marker = markers.getOrNull(idx)
+            val rx = marker?.relX ?: ((idx - (players.size - 1) / 2.0) * 3.0)
+            val rz = marker?.relZ ?: 4.0
+            val hd = marker?.headingDeg ?: 0.0
+            db.collection("rooms").document(roomCode).collection("players").document(p.playerUid)
+                .update(
+                    mapOf(
+                        "relX" to rx,
+                        "relZ" to rz,
+                        "headingDeg" to hd,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
+    }
+
     suspend fun startMatch(room: GameRoom, players: List<RoomPlayer>): Result<Unit> {
         val blockReason = GameRulesMath.validateMatchStart(
             arenaCalibrated = room.arenaCalibrated,
             playerCount = players.size,
             allPlayersReady = players.all { it.ready },
-            allPlayersInSafeArena = players.all { it.inSafeArena }
+            allPlayersInSafeArena = players.all { it.inSafeArena },
+            entryMode = room.entryMode
         )
         if (blockReason != null) {
             return Result.failure(IllegalStateException(blockReason))
@@ -639,6 +847,7 @@ class BattleRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            updatePresence(PlayerPresenceStatus.IN_MATCH)
         }
     }
 

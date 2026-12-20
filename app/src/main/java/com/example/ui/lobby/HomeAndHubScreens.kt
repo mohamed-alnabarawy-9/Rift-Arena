@@ -73,6 +73,7 @@ import com.example.R
 import com.example.data.model.FriendEntry
 import com.example.data.model.Invite
 import com.example.data.model.PlayerCard
+import com.example.data.model.PlayerPresenceStatus
 import com.example.data.model.UserProfile
 import com.example.data.model.WeaponsCatalog
 import com.example.ui.components.StatusPill
@@ -80,6 +81,7 @@ import com.example.ui.components.TacticalAvatarBadge
 import com.example.ui.components.TacticalEmptyState
 import com.example.ui.components.TacticalPrimaryButton
 import com.example.ui.components.TacticalTopBar
+import com.example.ui.components.Weapon3DPreview
 import com.example.ui.components.parseSafeColor
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CharcoalSurface
@@ -348,11 +350,13 @@ fun HomeLobbyScreen(
                                 Text(primaryWeapon.nameAr, style = MaterialTheme.typography.titleMedium, color = PureWhite)
                                 Text(primaryWeapon.nameEn, fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = MutedSilver)
                                 Spacer(Modifier.height(4.dp))
-                                Text("تخصيص الترسانة • 5 أسلحة طاقة", style = MaterialTheme.typography.labelSmall, color = HealthGreen)
+                                Text("تخصيص الترسانة • 21 سلاحًا (7 فئات)", style = MaterialTheme.typography.labelSmall, color = HealthGreen)
                             }
-                            com.example.ui.components.WeaponPreviewGraphic(
+                            Weapon3DPreview(
                                 weapon = primaryWeapon,
-                                modifier = Modifier.width(120.dp).height(66.dp)
+                                interactive = false,
+                                autoRotate = true,
+                                modifier = Modifier.width(126.dp).height(70.dp)
                             )
                         }
                     }
@@ -457,16 +461,26 @@ private fun CompactNavCard(
 fun FriendsScreen(
     myProfile: UserProfile,
     friends: List<FriendEntry>,
+    incomingInvites: List<Invite> = emptyList(),
+    sentInvites: List<Invite> = emptyList(),
     friendStatuses: Map<String, String> = emptyMap(),
     searchResult: PlayerCard?,
     searchFeedback: String?,
     onSearch: (String) -> Unit,
     onAddFriend: (String) -> Unit,
+    onRespondInvite: (Invite, Boolean) -> Unit = { _, _ -> },
     onRemoveFriend: (String) -> Unit,
     onInviteFriendToRoom: ((String) -> Unit)?,
     onBack: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableStateOf(0) } // 0=Friends, 1=Incoming, 2=Sent
+    val incomingFriendRequests = remember(incomingInvites) {
+        incomingInvites.filter { it.type == "FRIEND_REQUEST" }
+    }
+    val sentFriendRequests = remember(sentInvites) {
+        sentInvites.filter { it.type == "FRIEND_REQUEST" }
+    }
 
     Column(
         modifier = Modifier
@@ -474,20 +488,24 @@ fun FriendsScreen(
             .background(ObsidianBlack)
             .safeDrawingPadding()
     ) {
-        TacticalTopBar(title = "قائمة الأصدقاء", subtitle = "ابحث بالاسم الفريد وأرسل طلبات الصداقة", onBack = onBack)
+        TacticalTopBar(
+            title = "الأصدقاء والطلبات",
+            subtitle = "حالة مباشرة للأصدقاء • تحديث فوري من Firestore",
+            onBack = onBack
+        )
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Search Column
             Surface(
-                modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                modifier = Modifier.weight(0.40f).fillMaxHeight(),
                 color = CharcoalSurface,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, SteelBorder)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("البحث عن لاعب بالاسم الفريد", style = MaterialTheme.typography.titleMedium, color = TacticalGold)
+                    Text("إضافة صديق بالاسم الفريد", style = MaterialTheme.typography.titleMedium, color = TacticalGold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = query,
@@ -505,6 +523,7 @@ fun FriendsScreen(
                         IconButton(
                             onClick = { onSearch(query) },
                             modifier = Modifier
+                                .size(48.dp)
                                 .background(DarkEmerald, RoundedCornerShape(8.dp))
                                 .border(1.dp, TacticalGold, RoundedCornerShape(8.dp))
                                 .testTag("friend_search_button")
@@ -536,7 +555,8 @@ fun FriendsScreen(
                                 TacticalPrimaryButton(
                                     text = "إضافة",
                                     icon = Icons.Default.PersonAdd,
-                                    onClick = { onAddFriend(searchResult.userId) }
+                                    onClick = { onAddFriend(searchResult.userId) },
+                                    modifier = Modifier.testTag("friend_add_button")
                                 )
                             }
                         }
@@ -544,61 +564,181 @@ fun FriendsScreen(
                 }
             }
 
-            // Friends List Column
+            // Tabbed Friends / Incoming / Sent Panel
             Surface(
-                modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                modifier = Modifier.weight(0.60f).fillMaxHeight(),
                 color = CharcoalSurface,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, SteelBorder)
             ) {
-                if (friends.isEmpty()) {
-                    TacticalEmptyState(
-                        icon = Icons.Default.Group,
-                        title = "لا يوجد أصدقاء بعد",
-                        subtitle = "ابحث عن أصدقائك باسمهم الفريد وأضفهم للعب سويًا في نفس الساحة"
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(friends, key = { it.friendUid }) { friend ->
-                            Surface(
-                                color = GunmetalCard,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, SteelBorder)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FriendTabButton(
+                            label = "الأصدقاء (${friends.size})",
+                            active = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            modifier = Modifier.weight(1f).testTag("friends_tab_list")
+                        )
+                        FriendTabButton(
+                            label = "الواردة (${incomingFriendRequests.size})",
+                            active = selectedTab == 1,
+                            badgeHighlight = incomingFriendRequests.isNotEmpty(),
+                            onClick = { selectedTab = 1 },
+                            modifier = Modifier.weight(1f).testTag("friends_tab_incoming")
+                        )
+                        FriendTabButton(
+                            label = "المرسلة (${sentFriendRequests.size})",
+                            active = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            modifier = Modifier.weight(1f).testTag("friends_tab_sent")
+                        )
+                    }
+
+                    when (selectedTab) {
+                        0 -> {
+                            if (friends.isEmpty()) {
+                                TacticalEmptyState(
+                                    icon = Icons.Default.Group,
+                                    title = "لا يوجد أصدقاء بعد",
+                                    subtitle = "ابحث عن أصدقائك باسمهم الفريد وأضفهم للعب سويًا في نفس الساحة"
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    TacticalAvatarBadge(friend.friendAvatarId, "emerald_ops", size = 40.dp)
-                                    val liveStatus = friendStatuses[friend.friendUid] ?: friend.status
-                                    val isOnline = liveStatus.equals("ONLINE", ignoreCase = true) || liveStatus.equals("IN_ROOM", ignoreCase = true)
-                                    Column(Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Box(
-                                                Modifier
-                                                    .size(8.dp)
-                                                    .background(if (isOnline) HealthGreen else MutedSilver.copy(alpha = 0.6f), CircleShape)
-                                            )
-                                            Text(friend.friendUsername, style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                                    items(friends, key = { it.friendUid }) { friend ->
+                                        val presence = PlayerPresenceStatus.fromWire(friendStatuses[friend.friendUid] ?: friend.status)
+                                        val statusColor = when (presence) {
+                                            PlayerPresenceStatus.ONLINE -> HealthGreen
+                                            PlayerPresenceStatus.IN_ROOM -> TacticalGold
+                                            PlayerPresenceStatus.IN_MATCH -> IceBlueGloo
+                                            PlayerPresenceStatus.OFFLINE -> MutedSilver
                                         }
-                                        Text(
-                                            text = "المستوى ${friend.friendLevel} • ${if (isOnline) "متصل الآن" else "غير متصل"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isOnline) HealthGreen else MutedSilver
-                                        )
+                                        val canQuickInvite = onInviteFriendToRoom != null &&
+                                            (presence == PlayerPresenceStatus.ONLINE || presence == PlayerPresenceStatus.IN_ROOM)
+                                        Surface(
+                                            color = GunmetalCard,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                TacticalAvatarBadge(friend.friendAvatarId, "emerald_ops", size = 40.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Box(
+                                                            Modifier
+                                                                .size(8.dp)
+                                                                .background(statusColor, CircleShape)
+                                                        )
+                                                        Text(friend.friendUsername, style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                                                    }
+                                                    Text(
+                                                        text = "المستوى ${friend.friendLevel} • ${presence.labelAr}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = statusColor
+                                                    )
+                                                }
+                                                if (onInviteFriendToRoom != null) {
+                                                    TacticalPrimaryButton(
+                                                        text = "دعوة",
+                                                        enabled = canQuickInvite || presence == PlayerPresenceStatus.OFFLINE,
+                                                        onClick = { onInviteFriendToRoom(friend.friendUid) },
+                                                        modifier = Modifier.testTag("friend_invite_${friend.friendUid}")
+                                                    )
+                                                }
+                                                IconButton(onClick = { onRemoveFriend(friend.friendUid) }) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "حذف صديق", tint = DangerRed)
+                                                }
+                                            }
+                                        }
                                     }
-                                    if (onInviteFriendToRoom != null) {
-                                        TacticalPrimaryButton(
-                                            text = "دعوة",
-                                            onClick = { onInviteFriendToRoom(friend.friendUid) }
-                                        )
+                                }
+                            }
+                        }
+
+                        1 -> {
+                            if (incomingFriendRequests.isEmpty()) {
+                                TacticalEmptyState(
+                                    icon = Icons.Default.Mail,
+                                    title = "لا توجد طلبات واردة",
+                                    subtitle = "ستظهر هنا طلبات الصداقة فور إرسالها إليك"
+                                )
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(incomingFriendRequests, key = { it.docId }) { inv ->
+                                        Surface(
+                                            color = GunmetalCard,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, TacticalGold.copy(alpha = 0.65f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                TacticalAvatarBadge(inv.fromAvatarId, "gold_hex", size = 40.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(inv.fromUsername, style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                                                    Text("يرغب في إضافتك كصديق", style = MaterialTheme.typography.labelSmall, color = MutedSilver)
+                                                }
+                                                TacticalPrimaryButton(text = "قبول", icon = Icons.Default.Check, onClick = { onRespondInvite(inv, true) })
+                                                IconButton(
+                                                    onClick = { onRespondInvite(inv, false) },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .background(DangerRed.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "رفض", tint = DangerRed)
+                                                }
+                                            }
+                                        }
                                     }
-                                    IconButton(onClick = { onRemoveFriend(friend.friendUid) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "حذف صديق", tint = DangerRed)
+                                }
+                            }
+                        }
+
+                        else -> {
+                            if (sentFriendRequests.isEmpty()) {
+                                TacticalEmptyState(
+                                    icon = Icons.Default.PersonAdd,
+                                    title = "لا توجد طلبات مرسلة",
+                                    subtitle = "ابحث عن أصدقائك وأرسل لهم طلب صداقة لمتابعة حالته هنا"
+                                )
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(sentFriendRequests, key = { it.docId }) { inv ->
+                                        val label = when (inv.status) {
+                                            "ACCEPTED" -> "تم القبول"
+                                            "REJECTED" -> "مرفوض"
+                                            else -> "بانتظار الرد"
+                                        }
+                                        val color = when (inv.status) {
+                                            "ACCEPTED" -> HealthGreen
+                                            "REJECTED" -> DangerRed
+                                            else -> TacticalGold
+                                        }
+                                        Surface(
+                                            color = GunmetalCard,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column {
+                                                    Text("طلب صداقة #${inv.toUid.take(8)}", style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                                                    Text("تتم مزامنة القبول تلقائيًا في قائمة الأصدقاء", style = MaterialTheme.typography.labelSmall, color = MutedSilver)
+                                                }
+                                                StatusPill(label, color)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -606,6 +746,40 @@ fun FriendsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FriendTabButton(
+    label: String,
+    active: Boolean,
+    badgeHighlight: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.height(48.dp).clickable(onClick = onClick),
+        color = if (active) DarkEmerald else GunmetalCard,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            width = if (active || badgeHighlight) 1.5.dp else 1.dp,
+            color = when {
+                active -> TacticalGold
+                badgeHighlight -> DangerRed
+                else -> SteelBorder
+            }
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                color = if (active) TacticalGold else PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
