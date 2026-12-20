@@ -266,6 +266,187 @@ fun observeDeviceOrientation(context: Context): Flow<OrientationState> = callbac
     }
 }
 
+/**
+ * Honest sensor-assisted crouch state.
+ * Note: A handheld phone alone cannot track full human skeleton posture. This detector uses
+ * linear acceleration (gravity-removed) plus a pitch/roll stability guard to detect real
+ * downward vertical drops and ignore simple phone tilting.
+ */
+data class CrouchSensorState(
+    val isCrouching: Boolean = false,
+    val sensorAvailable: Boolean = true,
+    val calibrated: Boolean = false,
+    val verticalDropEstimateCm: Float = 0f,
+    val sourceLabel: String = "LINEAR_ACCEL",
+    val statusMessageAr: String = "جاري معايرة وضع الوقوف..."
+)
+
+fun observeAutoCrouch(
+    context: Context,
+    enabled: Boolean,
+    sensitivity: Float = 1.0f
+): Flow<CrouchSensorState> = callbackFlow {
+    if (!enabled) {
+        trySend(
+            CrouchSensorState(
+                isCrouching = false,
+                sensorAvailable = true,
+                calibrated = true,
+                statusMessageAr = "تم إيقاف استشعار الانحناء من الإعدادات"
+            )
+        )
+        awaitClose {}
+        return@callbackFlow
+    }
+
+    val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    val rotSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+    val activeAccel = linearSensor ?: accelSensor
+    if (activeAccel == null) {
+        Log.w(TAG_AR, "Auto-crouch sensors unavailable on this device")
+        trySend(
+            CrouchSensorState(
+                isCrouching = false,
+                sensorAvailable = false,
+                calibrated = false,
+                sourceLabel = "NONE",
+                statusMessageAr = "مستشعرات الحركة العمودية غير متوفرة بشكل موثوق — يمكنك تفعيل خيار الانحناء البديل من الإعدادات"
+            )
+        )
+        awaitClose {}
+        return@callbackFlow
+    }
+
+    val sourceLabel = if (linearSensor != null) "LINEAR_ACCEL" else "ACCEL_HIGHPASS"
+    val gravity = FloatArray(3)
+    var gravityInit = false
+    val rotMatrix = FloatArray(9)
+    val orient = FloatArray(3)
+    var baselinePitch = 0f
+    var baselineRoll = 0f
+    var currentPitch = 0f
+    var currentRoll = 0f
+    var hasBaseline = false
+    var calibrationSamples = 0
+    var pitchSum = 0f
+    var rollSum = 0f
+
+    var vertVelocity = 0f
+    var vertDisplacementM = 0f
+    var lastTimestampNs = 0L
+    var crouching = false
+    var crouchHoldUntilMs = 0L
+    var lastEmitMs = 0L
+
+    // Tuned thresholds scaled by sensitivity (higher sensitivity = smaller required drop)
+    val safeSens = sensitivity.coerceIn(0.6f, 1.8f)
+    val enterDropM = (0.16f / safeSens).coerceIn(0.08f, 0.28f)
+    val exitDropM = enterDropM * 0.40f
+    val maxTiltDeltaDeg = 16f
+
+    val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            when (event.sensor.type) {
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+                    SensorManager.getOrientation(rotMatrix, orient)
+                    currentPitch = Math.toDegrees(orient[1].toDouble()).toFloat()
+                    currentRoll = Math.toDegrees(orient[2].toDouble()).toFloat()
+                    if (!hasBaseline) {
+                        pitchSum += currentPitch
+                        rollSum += currentRoll
+                        calibrationSamples += 1
+                        if (calibrationSamples >= 12) {
+                            baselinePitch = pitchSum / calibrationSamples
+                            baselineRoll = rollSum / calibrationSamples
+                            hasBaseline = true
+                        }
+                    }
+                }
+                Sensor.TYPE_LINEAR_ACCELERATION, Sensor.TYPE_ACCELEROMETER -> {
+                    val nowNs = event.timestamp
+                    if (lastTimestampNs == 0L) {
+                        lastTimestampNs = nowNs
+                        return
+                    }
+                    val dt = ((nowNs - lastTimestampNs) / 1_000_000_000f).coerceIn(0.001f, 0.08f)
+                    lastTimestampNs = nowNs
+
+                    val linY: Float
+                    if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
+                        linY = event.values[1]
+                    } else {
+                        if (!gravityInit) {
+                            System.arraycopy(event.values, 0, gravity, 0, 3)
+                            gravityInit = true
+                        }
+                        val alpha = 0.86f
+                        gravity[0] = alpha * gravity[0] + (1 - alpha) * event.values[0]
+                        gravity[1] = alpha * gravity[1] + (1 - alpha) * event.values[1]
+                        gravity[2] = alpha * gravity[2] + (1 - alpha) * event.values[2]
+                        linY = event.values[1] - gravity[1]
+                    }
+
+                    // Tilt guard: never trigger crouch solely from tilting/rotating the phone
+                    val tiltDelta = if (hasBaseline) {
+                        maxOf(
+                            kotlin.math.abs(currentPitch - baselinePitch),
+                            kotlin.math.abs(currentRoll - baselineRoll)
+                        )
+                    } else 0f
+                    val tiltTooHigh = tiltDelta > maxTiltDeltaDeg
+
+                    val filtered = if (kotlin.math.abs(linY) < 0.28f || tiltTooHigh) 0f else linY
+                    vertVelocity = (vertVelocity + filtered * dt) * 0.90f
+                    vertDisplacementM = (vertDisplacementM + vertVelocity * dt).coerceIn(-0.65f, 0.35f) * 0.985f
+
+                    val nowMs = System.currentTimeMillis()
+                    if (!tiltTooHigh && vertDisplacementM <= -enterDropM) {
+                        if (!crouching) {
+                            crouching = true
+                            crouchHoldUntilMs = nowMs + 650L
+                        }
+                    } else if (crouching && nowMs >= crouchHoldUntilMs && vertDisplacementM >= -exitDropM) {
+                        crouching = false
+                    }
+
+                    if (nowMs - lastEmitMs >= 90L) {
+                        lastEmitMs = nowMs
+                        trySend(
+                            CrouchSensorState(
+                                isCrouching = crouching,
+                                sensorAvailable = true,
+                                calibrated = hasBaseline || linearSensor != null,
+                                verticalDropEstimateCm = (-vertDisplacementM * 100f).coerceAtLeast(0f),
+                                sourceLabel = sourceLabel,
+                                statusMessageAr = when {
+                                    crouching -> "انحناء نشط"
+                                    tiltTooHigh -> "تم تجاهل إمالة الهاتف لتفادي الانحناء الخاطئ"
+                                    else -> "الوقوف الطبيعي (معايرة نشطة)"
+                                }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    sensorManager.registerListener(listener, activeAccel, SensorManager.SENSOR_DELAY_GAME)
+    if (rotSensor != null) {
+        sensorManager.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    awaitClose {
+        sensorManager.unregisterListener(listener)
+    }
+}
+
 data class GpsReading(
     val lat: Double = 0.0,
     val lng: Double = 0.0,
@@ -434,37 +615,48 @@ object TacticalSfx {
         val sr = 22050
         val rng = Random(System.nanoTime())
         when (profile) {
-            WeaponSfxProfile.RIFLE -> synthShot(sr, 0.12f, 260.0, 95.0, 0.55, 0.72, rng)
-            WeaponSfxProfile.HEAVY_RIFLE -> synthShot(sr, 0.16f, 210.0, 72.0, 0.65, 0.80, rng)
-            WeaponSfxProfile.SMG -> synthShot(sr, 0.08f, 340.0, 140.0, 0.50, 0.58, rng)
-            WeaponSfxProfile.SHOTGUN -> synthShot(sr, 0.24f, 150.0, 48.0, 0.82, 0.90, rng)
-            WeaponSfxProfile.SNIPER -> synthShot(sr, 0.34f, 185.0, 42.0, 0.75, 0.95, rng)
-            WeaponSfxProfile.ENERGY_SNIPER -> synthEnergy(sr, 0.28f, 920.0, 180.0, 0.80)
-            WeaponSfxProfile.PISTOL -> synthShot(sr, 0.10f, 300.0, 120.0, 0.48, 0.62, rng)
-            WeaponSfxProfile.HEAVY_PISTOL -> synthShot(sr, 0.18f, 190.0, 68.0, 0.66, 0.82, rng)
-            WeaponSfxProfile.ENERGY_PISTOL -> synthEnergy(sr, 0.15f, 760.0, 260.0, 0.68)
-            WeaponSfxProfile.LMG -> synthShot(sr, 0.13f, 225.0, 82.0, 0.60, 0.74, rng)
-            WeaponSfxProfile.BOW -> synthEnergy(sr, 0.18f, 440.0, 920.0, 0.45)
-            WeaponSfxProfile.LAUNCHER -> synthShot(sr, 0.38f, 120.0, 32.0, 0.78, 0.92, rng)
-            WeaponSfxProfile.KNIFE -> synthSlash(sr, rng)
+            WeaponSfxProfile.PISTOL -> synthShot(sr, 0.10f, 320.0, 125.0, 0.50, 0.65, rng)
+            WeaponSfxProfile.HEAVY_PISTOL -> synthShot(sr, 0.18f, 195.0, 68.0, 0.68, 0.85, rng)
+            WeaponSfxProfile.ENERGY_PISTOL -> synthEnergy(sr, 0.15f, 780.0, 260.0, 0.70)
+            WeaponSfxProfile.SMG -> synthShot(sr, 0.07f, 355.0, 145.0, 0.52, 0.58, rng)
+            WeaponSfxProfile.LMG -> synthShot(sr, 0.12f, 230.0, 82.0, 0.62, 0.76, rng)
+            WeaponSfxProfile.RIFLE -> synthShot(sr, 0.12f, 265.0, 95.0, 0.58, 0.74, rng)
+            WeaponSfxProfile.HEAVY_RIFLE -> synthShot(sr, 0.16f, 208.0, 70.0, 0.67, 0.82, rng)
+            WeaponSfxProfile.SNIPER -> synthShot(sr, 0.36f, 185.0, 38.0, 0.78, 0.96, rng)
+            WeaponSfxProfile.ENERGY_SNIPER -> synthEnergy(sr, 0.29f, 950.0, 175.0, 0.82)
         }
     }
 
     fun playWeaponReload(profile: WeaponSfxProfile, enabled: Boolean) {
         if (!enabled) return
         val sr = 22050
-        val count = (sr * 0.24f).toInt()
+        val count = (sr * 0.26f).toInt()
         val data = ShortArray(count)
         val baseClick = when (profile) {
-            WeaponSfxProfile.SHOTGUN, WeaponSfxProfile.SNIPER -> 520.0
-            WeaponSfxProfile.ENERGY_SNIPER, WeaponSfxProfile.ENERGY_PISTOL, WeaponSfxProfile.BOW -> 1080.0
-            else -> 720.0
+            WeaponSfxProfile.SNIPER -> 500.0
+            WeaponSfxProfile.ENERGY_SNIPER, WeaponSfxProfile.ENERGY_PISTOL -> 1080.0
+            else -> 740.0
         }
         for (i in 0 until count) {
             val t = i.toDouble() / sr
             val pulse1 = if (t < 0.06) sin(2 * PI * baseClick * t) * exp(-t * 48.0) else 0.0
-            val pulse2 = if (t in 0.11..0.22) sin(2 * PI * (baseClick * 1.45) * (t - 0.11)) * exp(-(t - 0.11) * 42.0) else 0.0
-            data[i] = ((pulse1 + pulse2) * 0.65 * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
+            val pulse2 = if (t in 0.12..0.24) sin(2 * PI * (baseClick * 1.48) * (t - 0.12)) * exp(-(t - 0.12) * 40.0) else 0.0
+            data[i] = ((pulse1 + pulse2) * 0.68 * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        playSamples(sr, data)
+    }
+
+    fun playSniperBoltCycle(enabled: Boolean) {
+        if (!enabled) return
+        val sr = 22050
+        val count = (sr * 0.28f).toInt()
+        val data = ShortArray(count)
+        for (i in 0 until count) {
+            val t = i.toDouble() / sr
+            val c1 = if (t < 0.05) sin(2 * PI * 980.0 * t) * exp(-t * 60.0) else 0.0
+            val c2 = if (t in 0.09..0.15) sin(2 * PI * 640.0 * (t - 0.09)) * exp(-(t - 0.09) * 52.0) else 0.0
+            val c3 = if (t in 0.18..0.26) sin(2 * PI * 1180.0 * (t - 0.18)) * exp(-(t - 0.18) * 48.0) else 0.0
+            data[i] = ((c1 + c2 + c3) * 0.55 * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
         }
         playSamples(sr, data)
     }
@@ -515,21 +707,6 @@ object TacticalSfx {
         playSamples(sr, data)
     }
 
-    private fun synthSlash(sr: Int, rng: Random) {
-        val count = (sr * 0.14f).toInt()
-        val data = ShortArray(count)
-        for (i in 0 until count) {
-            val t = i.toDouble() / sr
-            val p = t / 0.14
-            val env = sin(PI * p)
-            val shimmer = sin(2.0 * PI * (1200.0 + 900.0 * p) * t) * 0.3
-            val whoosh = (rng.nextDouble() * 2.0 - 1.0) * 0.55
-            data[i] = ((shimmer + whoosh) * env * 0.65 * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
-        }
-        playSamples(sr, data)
-    }
-
-    // Legacy wrappers kept for existing callers
     fun playTone(freqHz: Double, durationMs: Int, enabled: Boolean, volume: Float = 0.28f) {
         if (!enabled) return
         val sr = 22050
@@ -544,10 +721,8 @@ object TacticalSfx {
         playSamples(sr, data)
     }
 
-    fun playShot(enabled: Boolean, pitchMultiplier: Float = 1f) =
-        synthShot(22050, 0.11f, 240.0 * pitchMultiplier, 90.0 * pitchMultiplier, 0.52, 0.65, Random(System.nanoTime()))
-
-    fun playHit(enabled: Boolean) = playTone(760.0, 95, enabled, 0.32f)
-    fun playGlooWall(enabled: Boolean) = playTone(480.0, 180, enabled, 0.26f)
+    fun playHit(enabled: Boolean) = playTone(760.0, 90, enabled, 0.34f)
+    fun playHeadshot(enabled: Boolean) = playTone(1320.0, 145, enabled, 0.42f)
+    fun playEmptyClick(enabled: Boolean) = playTone(380.0, 55, enabled, 0.24f)
     fun playPauseAlert(enabled: Boolean) = playTone(620.0, 220, enabled, 0.35f)
 }

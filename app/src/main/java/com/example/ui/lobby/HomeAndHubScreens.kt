@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.FriendEntry
+import com.example.data.model.GlobalPlayerStats
 import com.example.data.model.Invite
 import com.example.data.model.PlayerCard
 import com.example.data.model.PlayerPresenceStatus
@@ -101,6 +102,7 @@ import com.example.viewmodel.AppScreen
 fun HomeLobbyScreen(
     profile: UserProfile,
     pendingInvitesCount: Int,
+    globalStats: GlobalPlayerStats = GlobalPlayerStats(),
     arSupportLabel: String,
     arCompatible: Boolean,
     onNavigate: (AppScreen) -> Unit
@@ -350,7 +352,7 @@ fun HomeLobbyScreen(
                                 Text(primaryWeapon.nameAr, style = MaterialTheme.typography.titleMedium, color = PureWhite)
                                 Text(primaryWeapon.nameEn, fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = MutedSilver)
                                 Spacer(Modifier.height(4.dp))
-                                Text("تخصيص الترسانة • 21 سلاحًا (7 فئات)", style = MaterialTheme.typography.labelSmall, color = HealthGreen)
+                                Text("تخصيص الترسانة • 13 سلاحًا (4 فئات)", style = MaterialTheme.typography.labelSmall, color = HealthGreen)
                             }
                             Weapon3DPreview(
                                 weapon = primaryWeapon,
@@ -374,17 +376,34 @@ fun HomeLobbyScreen(
                 }
             }
 
-            // Footer Stats Strip
+            // Footer Stats Strip (includes global registered players count & user rank)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ObsidianBlack.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                    .background(ObsidianBlack.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                    .border(1.dp, TacticalGold.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("المباريات: ${profile.totalMatches}  •  الانتصارات: ${profile.wins}  •  النقاط: ${profile.performancePoints}", fontFamily = ChakraPetchFontFamily, fontSize = 11.sp, color = MutedSilver)
-                Text("تحكم بإصبعين • كاميرا خلفية حقيقية • RTL", style = MaterialTheme.typography.labelSmall, color = TacticalGold.copy(alpha = 0.85f))
+                Text(
+                    "المباريات: ${profile.totalMatches}  •  الانتصارات: ${profile.wins}  •  النقاط: ${profile.performancePoints}",
+                    fontFamily = ChakraPetchFontFamily,
+                    fontSize = 11.sp,
+                    color = MutedSilver
+                )
+                val globalLabel = if (globalStats.totalRegisteredPlayers > 0L) {
+                    "${stringResource(id = R.string.registered_players_label)}: ${globalStats.totalRegisteredPlayers}" +
+                        if (globalStats.userRank > 0L) "  •  ترتيبك: #${globalStats.userRank}" else ""
+                } else {
+                    "منظور FPS • انحناء بالاستشعار • RTL"
+                }
+                Text(
+                    text = globalLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TacticalGold,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

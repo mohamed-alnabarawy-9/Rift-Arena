@@ -242,35 +242,6 @@ object WeaponMeshBuilder {
                 addEnergyStrip(0.14f, 0.08f, 0.30f, 0.089f)
                 muzzle = Vec3(0.96f, 0.08f, 0f)
             }
-            WeaponMeshStyle.SHOTGUN_M1887 -> {
-                addBox(-0.08f, 0.05f, 0f, 0.24f, 0.115f, 0.085f, MaterialKind.GUNMETAL, metal)
-                addBox(0.56f, 0.10f, 0f, 0.44f, 0.042f, 0.052f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(0.50f, 0.02f, 0f, 0.38f, 0.036f, 0.045f, MaterialKind.GUNMETAL, darkMetal)
-                addBox(-0.58f, -0.02f, 0f, 0.28f, 0.075f, 0.068f, MaterialKind.CARBON_GRIP, Color(0xFF3E3128))
-                addBox(-0.26f, -0.12f, 0f, 0.14f, 0.045f, 0.042f, MaterialKind.BRUSHED_STEEL, steel) // lever loop
-                addEnergyStrip(0.46f, 0.11f, 0.28f, 0.058f)
-                muzzle = Vec3(1.02f, 0.10f, 0f)
-            }
-            WeaponMeshStyle.SHOTGUN_M1014 -> {
-                addBox(-0.04f, 0.07f, 0f, 0.40f, 0.11f, 0.086f, MaterialKind.GUNMETAL, metal)
-                addBox(0.70f, 0.10f, 0f, 0.40f, 0.042f, 0.042f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(0.62f, 0.02f, 0f, 0.32f, 0.042f, 0.042f, MaterialKind.DARK_POLYMER, darkMetal)
-                addBox(0.48f, -0.01f, 0f, 0.20f, 0.065f, 0.068f, MaterialKind.CARBON_GRIP, grip)
-                addBox(-0.70f, 0.03f, 0f, 0.26f, 0.09f, 0.068f, MaterialKind.DARK_POLYMER, darkMetal)
-                addGrip(-0.26f, -0.04f, -0.32f, -0.14f)
-                addEnergyStrip(0.08f, 0.09f, 0.34f, 0.092f)
-                muzzle = Vec3(1.12f, 0.10f, 0f)
-            }
-            WeaponMeshStyle.SHOTGUN_SPAS12 -> {
-                addBox(0.18f, 0.09f, 0f, 0.56f, 0.125f, 0.095f, MaterialKind.GUNMETAL, metal) // heat shield
-                addBox(0.92f, 0.10f, 0f, 0.22f, 0.046f, 0.046f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(0.66f, 0.00f, 0f, 0.34f, 0.045f, 0.055f, MaterialKind.DARK_POLYMER, darkMetal)
-                addBox(-0.62f, 0.11f, 0f, 0.28f, 0.028f, 0.058f, MaterialKind.BRUSHED_STEEL, steel) // folded stock
-                addBox(-0.88f, 0.02f, 0f, 0.06f, 0.15f, 0.07f, MaterialKind.CARBON_GRIP, grip)
-                addGrip(-0.24f, -0.04f, -0.34f)
-                addEnergyStrip(0.24f, 0.12f, 0.44f, 0.102f)
-                muzzle = Vec3(1.16f, 0.10f, 0f)
-            }
             WeaponMeshStyle.SNIPER_AWM -> {
                 addBox(-0.18f, 0.04f, 0f, 0.58f, 0.095f, 0.078f, MaterialKind.GUNMETAL, metal)
                 addBox(0.84f, 0.07f, 0f, 0.52f, 0.032f, 0.032f, MaterialKind.BRUSHED_STEEL, steel)
@@ -339,56 +310,6 @@ object WeaponMeshBuilder {
                 add(tiltedBarFaces(0.62f, 0.00f, 0.72f, -0.32f, 0.028f, 0f, 0.06f, MaterialKind.BRUSHED_STEEL, steel))
                 addEnergyStrip(0.12f, 0.09f, 0.40f, 0.116f)
                 muzzle = Vec3(1.14f, 0.085f, 0f)
-            }
-            WeaponMeshStyle.LMG_M60 -> {
-                addBox(0.02f, 0.06f, 0f, 0.58f, 0.125f, 0.105f, MaterialKind.GUNMETAL, metal)
-                addBox(0.84f, 0.08f, 0f, 0.38f, 0.044f, 0.044f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(0.28f, 0.20f, 0f, 0.16f, 0.03f, 0.045f, MaterialKind.BRUSHED_STEEL, steel) // carry handle
-                addBox(0.04f, -0.18f, 0.10f, 0.14f, 0.16f, 0.095f, MaterialKind.DARK_POLYMER, darkMetal) // side belt box
-                addBox(-0.78f, 0.02f, 0f, 0.24f, 0.11f, 0.075f, MaterialKind.CARBON_GRIP, grip)
-                addGrip(-0.28f, -0.05f, -0.35f)
-                addEnergyStrip(0.08f, 0.08f, 0.40f, 0.112f)
-                muzzle = Vec3(1.24f, 0.08f, 0f)
-            }
-            WeaponMeshStyle.EXTRA_MARKSMAN -> {
-                addBox(-0.08f, 0.06f, 0f, 0.52f, 0.105f, 0.088f, MaterialKind.GUNMETAL, metal)
-                addBox(0.74f, 0.08f, 0f, 0.42f, 0.032f, 0.032f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(0.00f, 0.23f, 0f, 0.26f, 0.05f, 0.052f, MaterialKind.GUNMETAL, darkMetal)
-                addBox(0.26f, 0.23f, 0f, 0.02f, 0.056f, 0.056f, MaterialKind.OPTIC_GLASS, optic)
-                addBox(-0.78f, 0.03f, 0f, 0.24f, 0.095f, 0.07f, MaterialKind.DARK_POLYMER, darkMetal)
-                addGrip(-0.30f, -0.04f, -0.33f)
-                addBox(0.06f, -0.18f, 0f, 0.065f, 0.16f, 0.052f, MaterialKind.DARK_POLYMER, darkMetal)
-                addEnergyStrip(0.22f, 0.08f, 0.34f, 0.094f)
-                muzzle = Vec3(1.18f, 0.08f, 0f)
-            }
-            WeaponMeshStyle.EXTRA_ENERGY_BOW -> {
-                // Compound carbon riser + upper/lower limbs + glowing emerald energy string + arrow
-                addBox(-0.06f, 0f, 0f, 0.09f, 0.34f, 0.075f, MaterialKind.GUNMETAL, metal)
-                add(tiltedBarFaces(-0.06f, 0.30f, -0.44f, 0.92f, 0.045f, 0f, 0.052f, MaterialKind.CARBON_GRIP, darkMetal))
-                add(tiltedBarFaces(-0.06f, -0.30f, -0.44f, -0.92f, 0.045f, 0f, 0.052f, MaterialKind.CARBON_GRIP, darkMetal))
-                addBox(-0.46f, 0f, 0f, 0.015f, 0.90f, 0.015f, MaterialKind.EMISSIVE_ENERGY, accent) // string
-                addBox(0.22f, 0.02f, 0f, 0.72f, 0.018f, 0.018f, MaterialKind.BRUSHED_STEEL, steel) // arrow
-                addBox(0.92f, 0.02f, 0f, 0.08f, 0.055f, 0.025f, MaterialKind.EMISSIVE_ENERGY, accent) // tip
-                muzzle = Vec3(0.98f, 0.02f, 0f)
-            }
-            WeaponMeshStyle.EXTRA_ENERGY_LAUNCHER -> {
-                addBox(0.08f, 0.08f, 0f, 0.74f, 0.165f, 0.165f, MaterialKind.GUNMETAL, metal)
-                addBox(0.86f, 0.08f, 0f, 0.08f, 0.19f, 0.19f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(-0.70f, 0.08f, 0f, 0.08f, 0.19f, 0.19f, MaterialKind.DARK_POLYMER, darkMetal)
-                addBox(0.18f, 0.28f, 0f, 0.22f, 0.055f, 0.075f, MaterialKind.GUNMETAL, darkMetal)
-                addGrip(-0.10f, -0.08f, -0.38f, -0.08f, 0.07f)
-                addGrip(0.38f, -0.08f, -0.34f, 0.02f, 0.06f)
-                addEnergyStrip(0.16f, 0.08f, 0.56f, 0.172f)
-                muzzle = Vec3(0.96f, 0.08f, 0f)
-            }
-            WeaponMeshStyle.EXTRA_COMBAT_KNIFE -> {
-                // Tactical brushed steel blade with dark edge spine & knurled grip
-                add(tiltedBarFaces(0.00f, 0.02f, 0.88f, 0.05f, 0.095f, 0f, 0.024f, MaterialKind.BRUSHED_STEEL, Color(0xFF94A3B8)))
-                add(tiltedBarFaces(0.00f, -0.02f, 0.96f, 0.02f, 0.042f, 0f, 0.014f, MaterialKind.EMISSIVE_ENERGY, accent))
-                addBox(-0.04f, 0f, 0f, 0.045f, 0.19f, 0.065f, MaterialKind.DARK_POLYMER, darkMetal) // guard
-                addBox(-0.46f, 0f, 0f, 0.40f, 0.092f, 0.062f, MaterialKind.CARBON_GRIP, grip)
-                addBox(-0.88f, 0f, 0f, 0.05f, 0.105f, 0.065f, MaterialKind.BRUSHED_STEEL, steel) // pommel
-                muzzle = Vec3(0.98f, 0.04f, 0f)
             }
         }
 
@@ -556,7 +477,7 @@ private fun DrawScope.drawWeaponMesh3D(
 
 /**
  * Interactive 3D weapon preview widget used inside WeaponsArsenalScreen, HomeScreen,
- * and weapon cards. Users can drag to rotate any of the 21 metallic 3D weapons in full 360°.
+ * and weapon cards. Users can drag to rotate any of the 13 metallic 3D weapons in full 360°.
  */
 @Composable
 fun Weapon3DPreview(
@@ -667,8 +588,10 @@ fun Weapon3DPreview(
 }
 
 /**
- * First-person animated 3D weapon + tactical gloved hand rendered in ArBattleScreen.
- * Supports smooth recoil kick, reload drop/tilt, muzzle flash bloom, and subtle idle sway.
+ * First-person animated 3D weapon held by two realistic tactical gloved hands & forearms
+ * anchored at the bottom-center of the screen pointing straight toward the center crosshair.
+ * Features green tritium iron sights, progressive recoil kick, reload tilt/drop, bolt-cycle
+ * motion for sniper rifles, ejecting brass shell casings, and starburst muzzle flash.
  */
 @Composable
 fun FirstPersonWeapon3DView(
@@ -676,7 +599,10 @@ fun FirstPersonWeapon3DView(
     recoil: Float,
     muzzleFlash: Boolean,
     reloading: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    boltCycling: Boolean = false,
+    shellProgress: Float = 0f,
+    crouching: Boolean = false
 ) {
     val mesh = remember(weapon.id) { WeaponMeshBuilder.build(weapon) }
     val transition = rememberInfiniteTransition(label = "fp_sway")
@@ -684,7 +610,7 @@ fun FirstPersonWeapon3DView(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "sway"
@@ -693,37 +619,100 @@ fun FirstPersonWeapon3DView(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val reloadDrop = if (reloading) h * 0.18f else 0f
-        val kickBack = recoil * w * 0.06f
+        val reloadDrop = if (reloading) h * 0.22f else 0f
+        val crouchDrop = if (crouching) h * 0.04f else 0f
+        val boltTilt = if (boltCycling) 14f else 0f
+        val kickBack = recoil * h * 0.11f
         val center = Offset(
-            x = w * 0.56f + kickBack + sway * 4f,
-            y = h * 0.52f + recoil * h * 0.07f + reloadDrop + kotlin.math.abs(sway) * 3f
+            x = w * 0.50f + sway * 3.5f + recoil * 5f,
+            y = h * 0.54f + kickBack + reloadDrop + crouchDrop + kotlin.math.abs(sway) * 2.5f
         )
 
-        // Subtle tactical gloved forearm silhouette behind the grip
-        val glovePath = Path().apply {
-            moveTo(center.x + w * 0.04f, center.y + h * 0.08f)
-            lineTo(center.x + w * 0.24f, h * 1.05f)
-            lineTo(center.x + w * 0.42f, h * 1.05f)
-            lineTo(center.x + w * 0.22f, center.y + h * 0.04f)
+        // Two-handed tactical gloved forearms rising from bottom-center (never blocking center target)
+        val gloveDark = Color(0xFF14171A)
+        val gloveMid = Color(0xFF282E34)
+        val gloveArmor = Color(0xFF394149)
+        val skinTone = Color(0xFFC27B58)
+        val goldStitch = Color(0xFFD4A23A).copy(alpha = 0.45f)
+
+        // Left support forearm & cupped palm wrapping under the grip
+        val leftForearm = Path().apply {
+            moveTo(center.x - w * 0.20f, h * 1.05f)
+            lineTo(center.x - w * 0.10f, center.y + h * 0.10f)
+            lineTo(center.x - w * 0.01f, center.y + h * 0.14f)
+            lineTo(center.x - w * 0.04f, h * 1.05f)
             close()
         }
         drawPath(
-            path = glovePath,
+            path = leftForearm,
             brush = Brush.linearGradient(
-                listOf(Color(0xFF28323B), Color(0xFF14191F))
+                listOf(gloveArmor, gloveMid, gloveDark),
+                start = Offset(center.x - w * 0.12f, center.y),
+                end = Offset(center.x - w * 0.16f, h)
             )
         )
-        drawPath(
-            path = glovePath,
-            color = weapon.accentColor.copy(alpha = 0.28f),
-            style = Stroke(width = 2f)
+        drawPath(path = leftForearm, color = Color(0xFF0A0D10), style = Stroke(width = 2.2f))
+        // Left exposed tactical thumb peeking along the side of frame
+        drawOval(
+            color = skinTone,
+            topLeft = Offset(center.x - w * 0.085f, center.y + h * 0.05f),
+            size = androidx.compose.ui.geometry.Size(w * 0.055f, h * 0.105f)
+        )
+        // Left knuckle armor pad
+        drawRoundRect(
+            color = gloveArmor,
+            topLeft = Offset(center.x - w * 0.092f, center.y + h * 0.14f),
+            size = androidx.compose.ui.geometry.Size(w * 0.085f, h * 0.075f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f)
+        )
+        drawLine(
+            color = goldStitch,
+            start = Offset(center.x - w * 0.13f, h * 0.88f),
+            end = Offset(center.x - w * 0.07f, center.y + h * 0.24f),
+            strokeWidth = 1.6f
         )
 
-        val yawRad = Math.toRadians((-142.0 - recoil * 6.0)).toFloat()
-        val pitchRad = Math.toRadians((10.0 + recoil * 14.0 * weapon.recoilKick + if (reloading) -24.0 else 0.0)).toFloat()
-        val rollRad = Math.toRadians((if (reloading) -28.0 else 0.0) - recoil * 6.0).toFloat()
-        val scale = (4.1f / mesh.boundingRadius).coerceIn(2.6f, 4.4f)
+        // Right firing forearm & grip hand
+        val rightForearm = Path().apply {
+            moveTo(center.x + w * 0.26f, h * 1.05f)
+            lineTo(center.x + w * 0.13f, center.y + h * 0.09f)
+            lineTo(center.x + w * 0.02f, center.y + h * 0.14f)
+            lineTo(center.x + w * 0.05f, h * 1.05f)
+            close()
+        }
+        drawPath(
+            path = rightForearm,
+            brush = Brush.linearGradient(
+                listOf(gloveArmor, gloveMid, gloveDark),
+                start = Offset(center.x + w * 0.12f, center.y),
+                end = Offset(center.x + w * 0.18f, h)
+            )
+        )
+        drawPath(path = rightForearm, color = Color(0xFF0A0D10), style = Stroke(width = 2.2f))
+        // Right armored knuckle ridge & thumb tip
+        drawOval(
+            color = skinTone.copy(alpha = 0.9f),
+            topLeft = Offset(center.x + w * 0.03f, center.y + h * 0.06f),
+            size = androidx.compose.ui.geometry.Size(w * 0.042f, h * 0.082f)
+        )
+        drawRoundRect(
+            color = gloveArmor,
+            topLeft = Offset(center.x + w * 0.015f, center.y + h * 0.16f),
+            size = androidx.compose.ui.geometry.Size(w * 0.105f, h * 0.088f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+        )
+        drawLine(
+            color = goldStitch,
+            start = Offset(center.x + w * 0.15f, h * 0.90f),
+            end = Offset(center.x + w * 0.08f, center.y + h * 0.25f),
+            strokeWidth = 1.6f
+        )
+
+        // Point weapon forward straight toward center crosshair (-90° yaw slightly tilted for 3D depth)
+        val yawRad = Math.toRadians((-104.0 - recoil * 4.5 + (if (boltCycling) 9.0 else 0.0))).toFloat()
+        val pitchRad = Math.toRadians((12.0 + recoil * 15.0 * weapon.recoilKick + if (reloading) -26.0 else 0.0)).toFloat()
+        val rollRad = Math.toRadians((if (reloading) -22.0 else 0.0) + boltTilt - recoil * 3.5).toFloat()
+        val scale = (3.85f / mesh.boundingRadius).coerceIn(2.6f, 4.35f)
 
         val muzzleScreen = drawWeaponMesh3D(
             mesh = mesh,
@@ -732,19 +721,77 @@ fun FirstPersonWeapon3DView(
             rollRad = rollRad,
             scaleFactor = scale,
             center = center,
-            accentGlow = if (muzzleFlash) 1.5f else 0.4f
+            accentGlow = if (muzzleFlash) 1.6f else 0.45f,
+            cameraDist = 3.7f
         )
 
-        if (muzzleFlash && !weapon.isMelee && !reloading) {
+        // Glowing green tritium rear iron-sight dots matching reference FPS weapon
+        if (!reloading && !boltCycling) {
+            val sightY = center.y - h * 0.125f - recoil * h * 0.05f
+            val sightSpread = w * 0.024f
+            val tritiumGreen = Color(0xFF39FF5A)
+            listOf(center.x - sightSpread, center.x + sightSpread).forEach { sx ->
+                drawCircle(color = tritiumGreen.copy(alpha = 0.35f), radius = 6.5f, center = Offset(sx, sightY))
+                drawCircle(color = tritiumGreen, radius = 3.1f, center = Offset(sx, sightY))
+            }
+            // Front center post dot aligned toward crosshair
+            drawCircle(
+                color = tritiumGreen.copy(alpha = 0.85f),
+                radius = 2.0f,
+                center = Offset(center.x, sightY - h * 0.055f)
+            )
+        }
+
+        // Ejecting brass shell casing animation on every shot
+        if (shellProgress > 0.01f && shellProgress < 0.99f && !reloading) {
+            val t = shellProgress
+            val ex = center.x + w * 0.06f + t * w * 0.34f
+            val ey = center.y - h * 0.08f - (sin(t * Math.PI).toFloat() * h * 0.28f) + t * t * h * 0.24f
+            val casingLen = 18f
+            val angle = t * 14f
+            val dx = cos(angle) * casingLen * 0.5f
+            val dy = sin(angle) * casingLen * 0.5f
+            drawLine(
+                color = Color(0xFFD9A640),
+                start = Offset(ex - dx, ey - dy),
+                end = Offset(ex + dx, ey + dy),
+                strokeWidth = 6f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color(0xFFFFE08A),
+                start = Offset(ex - dx * 0.5f, ey - dy * 0.5f),
+                end = Offset(ex + dx * 0.3f, ey + dy * 0.3f),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Starburst muzzle flash + metallic glare bloom
+        if (muzzleFlash && !reloading) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(Color.White, weapon.accentColor, Color.Transparent),
+                    listOf(Color.White, Color(0xFFFFD54F), weapon.accentColor.copy(alpha = 0.7f), Color.Transparent),
                     center = muzzleScreen,
-                    radius = 58f
+                    radius = 68f
                 ),
-                radius = 58f,
+                radius = 68f,
                 center = muzzleScreen
             )
+            for (k in 0..5) {
+                val a = k * (Math.PI / 3.0)
+                val r = if (k % 2 == 0) 56f else 34f
+                drawLine(
+                    color = Color(0xFFFFF8E1).copy(alpha = 0.9f),
+                    start = muzzleScreen,
+                    end = Offset(
+                        muzzleScreen.x + (cos(a) * r).toFloat(),
+                        muzzleScreen.y + (sin(a) * r).toFloat()
+                    ),
+                    strokeWidth = 4.5f,
+                    cap = StrokeCap.Round
+                )
+            }
         }
     }
 }

@@ -627,7 +627,7 @@ fun RoomLobbyScreen(
         ) {
             // Team Alpha (Green) / Solo
             TeamColumn(
-                title = if (room.mode == GameMode.BATTLE_ROYALE.wireValue && formation == TeamFormation.BR_SOLO) "المشاركون" else "الفريق الأخضر",
+                title = if (room.mode == GameMode.BATTLE_ROYALE.wireValue && formation == TeamFormation.BR_SOLO) "المشاركون" else "الفريق الأزرق",
                 accent = AlphaTeamGreen,
                 players = alphaPlayers,
                 isHost = isHost,

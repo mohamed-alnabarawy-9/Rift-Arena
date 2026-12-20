@@ -7,7 +7,7 @@ import com.example.data.model.FriendEntry
 import com.example.data.model.GameMode
 import com.example.data.model.GameRoom
 import com.example.data.model.GameSettings
-import com.example.data.model.GlooWall
+import com.example.data.model.GlobalPlayerStats
 import com.example.data.model.Invite
 import com.example.data.model.MatchEvent
 import com.example.data.model.MatchHistoryEntry
@@ -25,6 +25,10 @@ import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.BattleRepository
 import com.example.data.repository.GameRulesMath
 import com.example.data.repository.UsernameTakenException
+import com.example.game.CombatEngine
+import com.example.game.HitDiagnosticRecord
+import com.example.game.HitZone
+import com.example.game.CombatEngine.ShotDeduplicator
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -102,9 +106,6 @@ class BattleViewModel(
     private val _roomPlayers = MutableStateFlow<List<RoomPlayer>>(emptyList())
     val roomPlayers: StateFlow<List<RoomPlayer>> = _roomPlayers.asStateFlow()
 
-    private val _glooWalls = MutableStateFlow<List<GlooWall>>(emptyList())
-    val glooWalls: StateFlow<List<GlooWall>> = _glooWalls.asStateFlow()
-
     private val _ammoCrates = MutableStateFlow<List<AmmoCrate>>(emptyList())
     val ammoCrates: StateFlow<List<AmmoCrate>> = _ammoCrates.asStateFlow()
 
@@ -117,6 +118,12 @@ class BattleViewModel(
     private val _friendStatuses = MutableStateFlow<Map<String, String>>(emptyMap())
     val friendStatuses: StateFlow<Map<String, String>> = _friendStatuses.asStateFlow()
 
+    private val _globalStats = MutableStateFlow(GlobalPlayerStats())
+    val globalStats: StateFlow<GlobalPlayerStats> = _globalStats.asStateFlow()
+
+    private val _lastHitDiagnostic = MutableStateFlow<HitDiagnosticRecord?>(null)
+    val lastHitDiagnostic: StateFlow<HitDiagnosticRecord?> = _lastHitDiagnostic.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -126,6 +133,8 @@ class BattleViewModel(
     private val _sentInvites = MutableStateFlow<List<Invite>>(emptyList())
     val sentInvites: StateFlow<List<Invite>> = _sentInvites.asStateFlow()
 
+    private val shotDeduplicator = ShotDeduplicator()
+    private var globalStatsRefreshRequested = false
     private var roomListenersJob: Job? = null
     private var pauseFinalizeJob: Job? = null
     private var friendStatusJob: Job? = null
@@ -240,6 +249,58 @@ class BattleViewModel(
         viewModelScope.launch { settingsRepository.updateSettings(transform) }
     }
 
+    fun completeTutorial() {
+        updateSettings { it.copy(tutorialCompleted = true) }
+    }
+
+    fun resetTutorial() {
+        updateSettings { it.copy(tutorialCompleted = false, showHudTips = true) }
+    }
+
+    fun setShowHudTips(show: Boolean) {
+        updateSettings { it.copy(showHudTips = show) }
+    }
+
+    /**
+     * Loads cached global registered players & user rank from DataStore immediately,
+     * and refreshes from Firestore at most once every 24h (unless forced).
+     */
+    fun refreshGlobalPlayerStats(force: Boolean = false) {
+        if (!force && globalStatsRefreshRequested) return
+        globalStatsRefreshRequested = true
+        viewModelScope.launch {
+            val currentSettings = settings.value
+            if (currentSettings.cachedTotalPlayers > 0L || currentSettings.cachedPlayerRank > 0L) {
+                _globalStats.value = GlobalPlayerStats(
+                    totalRegisteredPlayers = currentSettings.cachedTotalPlayers,
+                    userRank = currentSettings.cachedPlayerRank,
+                    isFirstRegistration = false,
+                    lastRefreshedMillis = currentSettings.lastGlobalStatsRefreshMillis
+                )
+            }
+            val now = System.currentTimeMillis()
+            if (!force && !CombatEngine.shouldRefreshGlobalStats(currentSettings.lastGlobalStatsRefreshMillis, now) &&
+                currentSettings.cachedPlayerRank > 0L
+            ) {
+                return@launch
+            }
+            repository.ensureGlobalPlayerStats()
+                .onSuccess { stats ->
+                    _globalStats.value = stats
+                    settingsRepository.updateSettings {
+                        it.copy(
+                            cachedTotalPlayers = stats.totalRegisteredPlayers,
+                            cachedPlayerRank = stats.userRank,
+                            lastGlobalStatsRefreshMillis = stats.lastRefreshedMillis
+                        )
+                    }
+                    if (stats.isFirstRegistration && stats.userRank > 0L) {
+                        _bannerMessage.value = "ترتيبك بين اللاعبين: ${stats.userRank}"
+                    }
+                }
+        }
+    }
+
     // -------------------- Account Registration & Customization --------------------
 
     fun registerProfile(
@@ -255,7 +316,8 @@ class BattleViewModel(
             val res = repository.registerUniqueProfile(username, avatarId, frameId, nameColorHex, movementMode)
             _isBusy.value = false
             res.onSuccess {
-                updateSettings { it.copy(movementMode = movementMode) }
+                updateSettings { it.copy(movementMode = MovementMode.REAL_MOVEMENT) }
+                refreshGlobalPlayerStats(force = true)
                 _bannerMessage.value = "تم تسجيل حسابك بنجاح وحجز الاسم الفريد"
             }.onFailure { err ->
                 if (err is UsernameTakenException) {
@@ -498,14 +560,6 @@ class BattleViewModel(
                     .collect { _roomPlayers.value = it }
             }
             launch {
-                repository.observeGlooWalls(roomCode)
-                    .catch { emitOrRethrow(it) }
-                    .collect { walls ->
-                        val now = System.currentTimeMillis()
-                        _glooWalls.value = walls.filter { it.expiresAtMillis > now || it.expiresAtMillis == 0L }
-                    }
-            }
-            launch {
                 repository.observeAmmoCrates(roomCode)
                     .catch { emitOrRethrow(it) }
                     .collect { _ammoCrates.value = it }
@@ -529,10 +583,11 @@ class BattleViewModel(
         _activeRoomCode.value = null
         _activeRoom.value = null
         _roomPlayers.value = emptyList()
-        _glooWalls.value = emptyList()
         _ammoCrates.value = emptyList()
         _matchEvents.value = emptyList()
         _chatMessages.value = emptyList()
+        _lastHitDiagnostic.value = null
+        shotDeduplicator.clear()
         _currentScreen.value = AppScreen.HOME
         updatePresence(PlayerPresenceStatus.ONLINE)
     }
@@ -661,86 +716,82 @@ class BattleViewModel(
 
     fun switchWeaponSlot(slot: Long) {
         val code = _activeRoomCode.value ?: return
+        val clamped = if (slot == 2L) 2L else 1L
         viewModelScope.launch {
-            repository.updateMyCombatState(code, mapOf("activeWeaponSlot" to slot))
+            repository.updateMyCombatState(code, mapOf("activeWeaponSlot" to clamped))
+        }
+    }
+
+    fun setCrouching(crouching: Boolean) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            repository.updateMyCombatState(code, mapOf("crouching" to crouching))
         }
     }
 
     fun fireActiveWeapon(
         myPlayer: RoomPlayer,
         targetPlayer: RoomPlayer?,
+        hitZone: HitZone,
+        distanceMeters: Double,
+        shotId: String,
         onOutOfAmmo: () -> Unit,
-        onHitConfirmed: (Int, Boolean) -> Unit
+        onHitConfirmed: (Int, HitZone, Boolean) -> Unit
     ) {
         val room = _activeRoom.value ?: return
         if (room.status != RoomStatus.ACTIVE.wireValue || !myPlayer.alive) return
 
-        val slot = myPlayer.activeWeaponSlot.toInt()
-        if (slot == 3) {
-            throwKnife(myPlayer, targetPlayer, onHitConfirmed)
-            return
-        }
-
+        val slot = if (myPlayer.activeWeaponSlot == 2L) 2 else 1
         val weaponSpec = if (slot == 1) WeaponsCatalog.byId(myPlayer.primaryWeaponId)
         else WeaponsCatalog.byId(myPlayer.secondaryWeaponId)
         val currentMag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
         val currentReserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
 
         if (currentMag <= 0) {
-            val otherMag = (if (slot == 1) myPlayer.secondaryMagAmmo else myPlayer.primaryMagAmmo).toInt()
-            val otherRes = (if (slot == 1) myPlayer.secondaryReserveAmmo else myPlayer.primaryReserveAmmo).toInt()
-            if (currentReserve <= 0 && otherMag <= 0 && otherRes <= 0) {
-                switchWeaponSlot(3L)
-            }
             onOutOfAmmo()
             return
         }
 
-        val shotCost = minOf(weaponSpec.burstCount, currentMag)
+        if (!shotDeduplicator.markAndCheckFirst(shotId)) return
+
+        val shotCost = 1
         val newMag = (currentMag - shotCost).coerceAtLeast(0)
         val fieldKey = if (slot == 1) "primaryMagAmmo" else "secondaryMagAmmo"
-        val autoSwitch = GameRulesMath.shouldAutoSwitchToKnife(
-            primaryMag = if (slot == 1) newMag else myPlayer.primaryMagAmmo.toInt(),
-            primaryReserve = myPlayer.primaryReserveAmmo.toInt(),
-            secondaryMag = if (slot == 2) newMag else myPlayer.secondaryMagAmmo.toInt(),
-            secondaryReserve = myPlayer.secondaryReserveAmmo.toInt()
-        )
 
         viewModelScope.launch {
-            val updateMap = mutableMapOf<String, Any>(fieldKey to newMag.toLong())
-            if (autoSwitch) updateMap["activeWeaponSlot"] = 3L
-            repository.updateMyCombatState(room.roomCode, updateMap)
+            repository.updateMyCombatState(room.roomCode, mapOf(fieldKey to newMag.toLong()))
 
-            if (targetPlayer != null && targetPlayer.alive && targetPlayer.playerUid != myPlayer.playerUid) {
-                val totalDmg = weaponSpec.damage * shotCost
-                repository.applyHitDamage(room.roomCode, myPlayer, targetPlayer, totalDmg, room.currentRound)
-                    .onSuccess { eliminated -> onHitConfirmed(totalDmg, eliminated) }
+            if (targetPlayer != null &&
+                targetPlayer.alive &&
+                targetPlayer.playerUid != myPlayer.playerUid &&
+                hitZone != HitZone.NONE
+            ) {
+                repository.applyValidatedShot(
+                    roomCode = room.roomCode,
+                    attacker = myPlayer,
+                    target = targetPlayer,
+                    weaponId = weaponSpec.id,
+                    hitZone = hitZone,
+                    distanceMeters = distanceMeters,
+                    shotId = shotId,
+                    roundNumber = room.currentRound
+                ).onSuccess { diagnostic ->
+                    if (diagnostic != null) {
+                        _lastHitDiagnostic.value = diagnostic
+                        onHitConfirmed(diagnostic.damage, diagnostic.hitZone, diagnostic.eliminated)
+                    }
+                }
             }
         }
-    }
-
-    private fun throwKnife(
-        myPlayer: RoomPlayer,
-        targetPlayer: RoomPlayer?,
-        onHitConfirmed: (Int, Boolean) -> Unit
-    ) {
-        val room = _activeRoom.value ?: return
-        if (myPlayer.knivesLeft <= 0) return
-        val nextKnives = (myPlayer.knivesLeft - 1L).coerceAtLeast(0L)
-        viewModelScope.launch {
-            repository.updateMyCombatState(room.roomCode, mapOf("knivesLeft" to nextKnives))
-            repository.logEvent(room.roomCode, currentUserId, myPlayer.username, targetPlayer?.playerUid ?: "", "KNIFE", 1L, room.currentRound)
-            if (targetPlayer != null && targetPlayer.alive && targetPlayer.playerUid != myPlayer.playerUid) {
-                repository.applyHitDamage(room.roomCode, myPlayer, targetPlayer, WeaponsCatalog.KNIFE_DAMAGE, room.currentRound)
-                    .onSuccess { eliminated -> onHitConfirmed(WeaponsCatalog.KNIFE_DAMAGE, eliminated) }
-            }
+        // Prompt player if reserve is also empty after spending last round
+        if (newMag == 0 && currentReserve <= 0) {
+            _bannerMessage.value = "نفدت الذخيرة! بدّل السلاح أو التقط صندوق ذخيرة"
         }
     }
 
     fun reloadActiveWeapon(myPlayer: RoomPlayer) {
         val room = _activeRoom.value ?: return
-        val slot = myPlayer.activeWeaponSlot.toInt()
-        if (slot != 1 && slot != 2) return
+        val slot = if (myPlayer.activeWeaponSlot == 2L) 2 else 1
         val spec = WeaponsCatalog.byId(if (slot == 1) myPlayer.primaryWeaponId else myPlayer.secondaryWeaponId)
         val mag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
         val reserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
@@ -755,18 +806,6 @@ class BattleViewModel(
         viewModelScope.launch {
             repository.updateMyCombatState(room.roomCode, updates)
             repository.logEvent(room.roomCode, currentUserId, myPlayer.username, "", "RELOAD", newMag.toLong(), room.currentRound)
-        }
-    }
-
-    fun deployGlooWall(myPlayer: RoomPlayer, headingDeg: Double) {
-        val room = _activeRoom.value ?: return
-        if (room.status != RoomStatus.ACTIVE.wireValue) return
-        if (myPlayer.glooWallsLeft <= 0) {
-            _bannerMessage.value = "استخدمت جدارَي الثلج المتاحَين في هذه الجولة"
-            return
-        }
-        viewModelScope.launch {
-            repository.deployGlooWall(room.roomCode, myPlayer, headingDeg, room.currentRound)
         }
     }
 

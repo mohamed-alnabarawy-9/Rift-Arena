@@ -8,7 +8,7 @@ import com.example.data.model.ArenaEntryMode
 import com.example.data.model.FriendEntry
 import com.example.data.model.GameMode
 import com.example.data.model.GameRoom
-import com.example.data.model.GlooWall
+import com.example.data.model.GlobalPlayerStats
 import com.example.data.model.Invite
 import com.example.data.model.MatchEvent
 import com.example.data.model.MatchHistoryEntry
@@ -23,6 +23,9 @@ import com.example.data.model.TeamFormation
 import com.example.data.model.TeamSide
 import com.example.data.model.UserProfile
 import com.example.data.model.WeaponsCatalog
+import com.example.game.CombatEngine
+import com.example.game.HitDiagnosticRecord
+import com.example.game.HitZone
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -65,6 +68,68 @@ class BattleRepository(
                 if (!snap.exists()) null
                 else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
+
+    /**
+     * Atomically registers the signed-in player's immutable rank ticket (`/player_ranks/{uid}`)
+     * and increments the global unique registered players counter (`/meta/player_stats`) once.
+     * Never double-counts returning players and exposes zero personal fields.
+     */
+    suspend fun ensureGlobalPlayerStats(): Result<GlobalPlayerStats> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val statsRef = db.collection("meta").document("player_stats")
+        val rankRef = db.collection("player_ranks").document(uid)
+        val now = System.currentTimeMillis()
+        return try {
+            val result = db.runTransaction { tx ->
+                val rankSnap = tx.get(rankRef)
+                val statsSnap = tx.get(statsRef)
+                val currentTotal = (statsSnap.getLong("totalRegisteredPlayers") ?: 0L).coerceAtLeast(0L)
+
+                if (rankSnap.exists()) {
+                    val myRank = (rankSnap.getLong("rank") ?: currentTotal).coerceAtLeast(1L)
+                    GlobalPlayerStats(
+                        totalRegisteredPlayers = maxOf(currentTotal, myRank),
+                        userRank = myRank,
+                        isFirstRegistration = false,
+                        lastRefreshedMillis = now
+                    )
+                } else {
+                    val nextTotal = currentTotal + 1L
+                    tx.set(
+                        statsRef,
+                        mapOf(
+                            "totalRegisteredPlayers" to nextTotal,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        rankRef,
+                        mapOf(
+                            "userId" to uid,
+                            "rank" to nextTotal,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    GlobalPlayerStats(
+                        totalRegisteredPlayers = nextTotal,
+                        userRank = nextTotal,
+                        isFirstRegistration = true,
+                        lastRefreshedMillis = now
+                    )
+                }
+            }.await()
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "meta/player_stats")
+            Result.failure(e)
+        }
+    }
 
     suspend fun registerUniqueProfile(
         usernameRaw: String,
@@ -436,11 +501,6 @@ class BattleRepository(
             .snapshots()
             .map { it.toObjects(RoomPlayer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
 
-    fun observeGlooWalls(roomCode: String): Flow<List<GlooWall>> =
-        db.collection("rooms").document(roomCode).collection("gloo_walls")
-            .snapshots()
-            .map { it.toObjects(GlooWall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-
     fun observeAmmoCrates(roomCode: String): Flow<List<AmmoCrate>> =
         db.collection("rooms").document(roomCode).collection("ammo_crates")
             .snapshots()
@@ -685,9 +745,8 @@ class BattleRepository(
                     "primaryReserveAmmo" to primary.reserveMax.toLong(),
                     "secondaryMagAmmo" to secondary.magSize.toLong(),
                     "secondaryReserveAmmo" to secondary.reserveMax.toLong(),
-                    "knivesLeft" to WeaponsCatalog.MAX_KNIVES_PER_ROUND.toLong(),
-                    "glooWallsLeft" to WeaponsCatalog.MAX_GLOO_WALLS_PER_ROUND.toLong(),
-                    "movementMode" to profile.movementMode,
+                    "movementMode" to MovementMode.REAL_MOVEMENT.wireValue,
+                    "crouching" to false,
                     "inSafeArena" to inSafeArena,
                     "distanceFromCenterMeters" to distanceFromCenterMeters,
                     "lat" to lat,
@@ -703,6 +762,9 @@ class BattleRepository(
                     "voiceMuted" to true,
                     "speaking" to false,
                     "lastHitDamage" to 0L,
+                    "lastHitZone" to "",
+                    "lastHitByUid" to "",
+                    "lastHitShotId" to "",
                     "lastHitAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -895,93 +957,147 @@ class BattleRepository(
             .update(mutable).await()
     }
 
-    suspend fun applyHitDamage(
+    /**
+     * Trusted hit validation executed inside a Firestore transaction:
+     * - Deduplicates replay shots via immutable `/rooms/{roomCode}/shot_events/{shotId}`
+     * - Reads authoritative target & attacker state inside the transaction
+     * - Computes zone-aware damage via [CombatEngine.computeShotDamage] capped at 260
+     * - Updates target HP, alive state, attacker damage/eliminations, and logs diagnostic event
+     */
+    suspend fun applyValidatedShot(
         roomCode: String,
         attacker: RoomPlayer,
         target: RoomPlayer,
-        damage: Int,
+        weaponId: String,
+        hitZone: HitZone,
+        distanceMeters: Double,
+        shotId: String,
         roundNumber: Long
-    ): Result<Boolean> {
+    ): Result<HitDiagnosticRecord?> {
+        if (hitZone == HitZone.NONE || shotId.isBlank()) return Result.success(null)
         return try {
             val uid = requireUserId()
-            val newHp = GameRulesMath.calculateRemainingHp(target.hp.toInt(), damage)
-            val eliminated = newHp == 0 && target.alive
-            val now = System.currentTimeMillis()
+            if (target.playerUid == uid) return Result.success(null)
 
-            db.collection("rooms").document(roomCode).collection("players").document(target.playerUid)
-                .update(
+            val roomRef = db.collection("rooms").document(roomCode)
+            val dedupRef = roomRef.collection("shot_events").document(shotId)
+            val targetRef = roomRef.collection("players").document(target.playerUid)
+            val attackerRef = roomRef.collection("players").document(uid)
+            val eventRef = roomRef.collection("events").document("ev_$shotId")
+
+            val weapon = WeaponsCatalog.byId(weaponId)
+            val dmg = CombatEngine.computeShotDamage(weapon, hitZone, distanceMeters)
+                .coerceIn(0, WeaponsCatalog.MAX_TRUSTED_SHOT_DAMAGE)
+            if (dmg <= 0) return Result.success(null)
+
+            val now = System.currentTimeMillis()
+            val diagnostic = db.runTransaction { tx ->
+                val dedupSnap = tx.get(dedupRef)
+                if (dedupSnap.exists()) return@runTransaction null
+
+                val targetSnap = tx.get(targetRef)
+                val attackerSnap = tx.get(attackerRef)
+                if (!targetSnap.exists() || !attackerSnap.exists()) return@runTransaction null
+
+                val isAlive = targetSnap.getBoolean("alive") ?: false
+                val hpBefore = (targetSnap.getLong("hp") ?: 0L).toInt().coerceAtLeast(0)
+                if (!isAlive || hpBefore <= 0) return@runTransaction null
+
+                val hpAfter = (hpBefore - dmg).coerceAtLeast(0)
+                val eliminated = hpAfter == 0
+
+                tx.set(
+                    dedupRef,
                     mapOf(
-                        "hp" to newHp.toLong(),
-                        "alive" to (newHp > 0),
-                        "lastHitDamage" to damage.toLong(),
+                        "shotId" to shotId,
+                        "shooterUid" to uid,
+                        "targetUid" to target.playerUid,
+                        "weaponId" to weapon.id,
+                        "hitZone" to hitZone.wireValue,
+                        "damage" to dmg.toLong(),
+                        "hpBefore" to hpBefore.toLong(),
+                        "hpAfter" to hpAfter.toLong(),
+                        "roundNumber" to roundNumber.coerceIn(1L, 5L),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.update(
+                    targetRef,
+                    mapOf(
+                        "hp" to hpAfter.toLong(),
+                        "alive" to !eliminated,
+                        "lastHitDamage" to dmg.toLong(),
+                        "lastHitZone" to hitZone.wireValue,
+                        "lastHitByUid" to uid,
+                        "lastHitShotId" to shotId,
                         "lastHitAtMillis" to now,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
 
-            db.collection("rooms").document(roomCode).collection("players").document(uid)
-                .update(
+                val prevDmg = attackerSnap.getLong("damageDealt") ?: 0L
+                val prevElims = attackerSnap.getLong("eliminations") ?: 0L
+                tx.update(
+                    attackerRef,
                     mapOf(
-                        "damageDealt" to (attacker.damageDealt + damage.toLong()),
-                        "eliminations" to (attacker.eliminations + if (eliminated) 1L else 0L),
+                        "damageDealt" to (prevDmg + dmg.toLong()),
+                        "eliminations" to (prevElims + if (eliminated) 1L else 0L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
 
-            logEvent(
-                roomCode = roomCode,
-                actorUid = uid,
-                actorName = attacker.username,
-                targetUid = target.playerUid,
-                type = if (eliminated) "ELIM" else "HIT",
-                value = damage.toLong(),
-                roundNumber = roundNumber
-            )
-            Result.success(eliminated)
+                tx.set(
+                    eventRef,
+                    mapOf(
+                        "actorUid" to uid,
+                        "actorName" to attacker.username.take(40),
+                        "targetUid" to target.playerUid,
+                        "targetName" to target.username.take(40),
+                        "weaponId" to weapon.id,
+                        "hitZone" to hitZone.wireValue,
+                        "hpBefore" to hpBefore.toLong(),
+                        "hpAfter" to hpAfter.toLong(),
+                        "shotId" to shotId,
+                        "type" to if (eliminated) "ELIM" else "HIT",
+                        "value" to dmg.toLong(),
+                        "roundNumber" to roundNumber.coerceIn(1L, 5L),
+                        "eventTimeMillis" to now,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                HitDiagnosticRecord(
+                    shotId = shotId,
+                    shooterUid = uid,
+                    shooterName = attacker.username.take(40),
+                    targetUid = target.playerUid,
+                    targetName = target.username.take(40),
+                    weaponId = weapon.id,
+                    hitZone = hitZone,
+                    damage = dmg,
+                    hpBefore = hpBefore,
+                    hpAfter = hpAfter,
+                    eliminated = eliminated,
+                    timestampMillis = now
+                )
+            }.await()
+
+            if (diagnostic != null) {
+                Log.i(
+                    "RiftArenaCombat",
+                    "shot=${diagnostic.shotId} shooter=${diagnostic.shooterUid} target=${diagnostic.targetUid} " +
+                        "weapon=${diagnostic.weaponId} zone=${diagnostic.hitZone.wireValue} dmg=${diagnostic.damage} " +
+                        "hp=${diagnostic.hpBefore}->${diagnostic.hpAfter} elim=${diagnostic.eliminated}"
+                )
+            }
+            Result.success(diagnostic)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "rooms/$roomCode/players/${target.playerUid}")
             Result.failure(e)
         }
-    }
-
-    suspend fun deployGlooWall(
-        roomCode: String,
-        player: RoomPlayer,
-        headingDeg: Double,
-        roundNumber: Long
-    ): Result<Unit> = runSafeWrite("rooms/$roomCode/gloo_walls") { uid ->
-        val wallId = "gw_${UUID.randomUUID().toString().take(8)}"
-        val now = System.currentTimeMillis()
-        val radians = Math.toRadians(headingDeg)
-        val dist = 2.4
-        db.collection("rooms").document(roomCode).collection("gloo_walls").document(wallId)
-            .set(
-                mapOf(
-                    "ownerUid" to uid,
-                    "ownerName" to player.username,
-                    "roundNumber" to roundNumber,
-                    "posX" to kotlin.math.sin(radians) * dist,
-                    "posY" to 0.0,
-                    "posZ" to kotlin.math.cos(radians) * dist,
-                    "headingDeg" to headingDeg,
-                    "distanceMeters" to dist,
-                    "hp" to WeaponsCatalog.GLOO_WALL_MAX_HP.toLong(),
-                    "expiresAtMillis" to (now + WeaponsCatalog.GLOO_WALL_DURATION_MS),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-        db.collection("rooms").document(roomCode).collection("players").document(uid)
-            .update(
-                mapOf(
-                    "glooWallsLeft" to (player.glooWallsLeft - 1L).coerceAtLeast(0L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-        logEvent(roomCode, uid, player.username, "", "GLOO_WALL", 1L, roundNumber)
     }
 
     suspend fun claimAmmoCrate(
@@ -1095,8 +1211,7 @@ class BattleRepository(
                         mapOf(
                             "hp" to WeaponsCatalog.MAX_HP.toLong(),
                             "alive" to true,
-                            "knivesLeft" to WeaponsCatalog.MAX_KNIVES_PER_ROUND.toLong(),
-                            "glooWallsLeft" to WeaponsCatalog.MAX_GLOO_WALLS_PER_ROUND.toLong(),
+                            "crouching" to false,
                             "primaryMagAmmo" to pSpec.magSize.toLong(),
                             "primaryReserveAmmo" to pSpec.reserveMax.toLong(),
                             "secondaryMagAmmo" to sSpec.magSize.toLong(),
@@ -1108,7 +1223,7 @@ class BattleRepository(
         } else {
             val winnerLabel = when {
                 room.mode == GameMode.BATTLE_ROYALE.wireValue -> myPlayer.username
-                nextAlpha > nextBravo -> "الفريق الأخضر"
+                nextAlpha > nextBravo -> "الفريق الأزرق"
                 nextBravo > nextAlpha -> "الفريق الأحمر"
                 else -> "تعادل"
             }
@@ -1190,7 +1305,13 @@ class BattleRepository(
         targetUid: String,
         type: String,
         value: Long,
-        roundNumber: Long
+        roundNumber: Long,
+        targetName: String = "",
+        weaponId: String = "",
+        hitZone: String = "",
+        hpBefore: Long = 0L,
+        hpAfter: Long = 0L,
+        shotId: String = ""
     ) {
         try {
             val eventId = "ev_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
@@ -1200,6 +1321,12 @@ class BattleRepository(
                         "actorUid" to actorUid,
                         "actorName" to actorName,
                         "targetUid" to targetUid,
+                        "targetName" to targetName,
+                        "weaponId" to weaponId,
+                        "hitZone" to hitZone,
+                        "hpBefore" to hpBefore,
+                        "hpAfter" to hpAfter,
+                        "shotId" to shotId,
                         "type" to type,
                         "value" to value,
                         "roundNumber" to roundNumber.coerceIn(1L, 5L),

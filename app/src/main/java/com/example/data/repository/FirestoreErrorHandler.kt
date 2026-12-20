@@ -146,13 +146,6 @@ object GameRulesMath {
         return (magAmmo + loaded) to (reserveAmmo - loaded)
     }
 
-    fun shouldAutoSwitchToKnife(
-        primaryMag: Int,
-        primaryReserve: Int,
-        secondaryMag: Int,
-        secondaryReserve: Int
-    ): Boolean = primaryMag <= 0 && primaryReserve <= 0 && secondaryMag <= 0 && secondaryReserve <= 0
-
     /**
      * Validates that a private match can legally start.
      * Supports both GPS_AR and optional CAMERA_SCAN (non-GPS) entry modes.

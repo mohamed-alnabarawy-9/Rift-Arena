@@ -175,8 +175,9 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
     val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
     val activeRoomCode by viewModel.activeRoomCode.collectAsStateWithLifecycle()
     val roomPlayers by viewModel.roomPlayers.collectAsStateWithLifecycle()
-    val glooWalls by viewModel.glooWalls.collectAsStateWithLifecycle()
     val ammoCrates by viewModel.ammoCrates.collectAsStateWithLifecycle()
+    val matchEvents by viewModel.matchEvents.collectAsStateWithLifecycle()
+    val globalStats by viewModel.globalStats.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val banner by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val usernameError by viewModel.usernameError.collectAsStateWithLifecycle()
@@ -322,6 +323,9 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         onClearError = { viewModel.clearUsernameError() }
                     )
                 } else {
+                    LaunchedEffect(profile.userId) {
+                        viewModel.refreshGlobalPlayerStats(force = false)
+                    }
                     val friends = (friendsState as? UiState.Success)?.data ?: emptyList()
                     val invites = (invitesState as? UiState.Success)?.data ?: emptyList()
                     val history = (historyState as? UiState.Success)?.data ?: emptyList()
@@ -332,6 +336,7 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.HOME -> HomeLobbyScreen(
                             profile = profile,
                             pendingInvitesCount = invites.size,
+                            globalStats = globalStats,
                             arSupportLabel = arStatus.messageAr,
                             arCompatible = arStatus.installed,
                             onNavigate = { viewModel.navigate(it) }
@@ -486,16 +491,25 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     room = room,
                                     players = roomPlayers,
                                     myPlayer = fallbackPlayer,
-                                    glooWalls = glooWalls,
                                     ammoCrates = ammoCrates,
+                                    matchEvents = matchEvents,
+                                    globalStats = globalStats,
                                     settings = settings,
                                     arStatus = arStatus,
-                                    onFire = { target, onOut, onHit ->
-                                        viewModel.fireActiveWeapon(fallbackPlayer, target, onOut, onHit)
+                                    onFire = { target, hitZone, dist, shotId, onOut, onHit ->
+                                        viewModel.fireActiveWeapon(
+                                            myPlayer = fallbackPlayer,
+                                            targetPlayer = target,
+                                            hitZone = hitZone,
+                                            distanceMeters = dist,
+                                            shotId = shotId,
+                                            onOutOfAmmo = onOut,
+                                            onHitConfirmed = onHit
+                                        )
                                     },
                                     onReload = { viewModel.reloadActiveWeapon(fallbackPlayer) },
                                     onSwitchSlot = { viewModel.switchWeaponSlot(it) },
-                                    onDeployGlooWall = { heading -> viewModel.deployGlooWall(fallbackPlayer, heading) },
+                                    onCrouchChanged = { crouching -> viewModel.setCrouching(crouching) },
                                     onClaimAmmoCrate = { crate -> viewModel.claimAmmoCrate(crate, fallbackPlayer) },
                                     onToggleVoiceMute = { muted -> viewModel.toggleVoiceMute(muted) },
                                     onMicSpeakingChanged = { speaking -> viewModel.updateMicSpeaking(speaking) },
@@ -504,6 +518,9 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     },
                                     chatMessages = chatMessages,
                                     onSendChatMessage = { text -> viewModel.sendChatMessage(profile, text) },
+                                    onCompleteTutorial = { viewModel.completeTutorial() },
+                                    onHideHudTips = { viewModel.setShowHudTips(false) },
+                                    onOpenSettings = { viewModel.navigate(AppScreen.SETTINGS) },
                                     onRequestPause = { viewModel.requestGlobalPause(fallbackPlayer) },
                                     onEmergencyStop = { viewModel.triggerEmergencyStop(fallbackPlayer) },
                                     onResume = { viewModel.resumeMatch() },
@@ -587,7 +604,14 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                         AppScreen.SETTINGS -> SettingsScreen(
                             settings = settings,
                             onUpdate = { viewModel.updateSettings(it) },
-                            onBack = { viewModel.navigate(AppScreen.HOME) }
+                            onReplayTutorial = {
+                                viewModel.resetTutorial()
+                                viewModel.showBanner("سيظهر الدليل التفاعلي (10 خطوات) عند دخول المباراة")
+                            },
+                            onBack = {
+                                if (activeRoom != null) viewModel.navigate(AppScreen.AR_BATTLE)
+                                else viewModel.navigate(AppScreen.HOME)
+                            }
                         )
 
                         AppScreen.UPDATES -> FutureUpdatesScreen(

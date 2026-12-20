@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">RIFT ARENA</string>
     <string name="app_name_ar">ساحة القتال الواقعية</string>
-    <string name="app_tagline">ساحة القتال الواقعية • غرف خاصة وأصدقاء فقط</string>
+    <string name="app_tagline">ساحة القتال الواقعية • منظور أول FPS وغرف خاصة فقط</string>
     <string name="error_username_taken">تعذر استخدام هذا الاسم، يوجد لاعب آخر يستخدمه. يرجى اختيار اسم آخر</string>
     <string name="locked_future_update">مغلق — انتظر التحديث الجديد عام 2027</string>
     <string name="sign_in_with_google">تسجيل الدخول عبر Google</string>
@@ -17,6 +17,9 @@
     <string name="pause_global_active">تم إيقاف المباراة مؤقتًا لدى جميع اللاعبين</string>
     <string name="emergency_stop_active">توقف طوارئ فوري — يرجى التأكد من سلامة المكان</string>
     <string name="arena_out_of_bounds">تحذير: خرجت من حدود الساحة الآمنة!</string>
-    <string name="no_ammo_notice">نفدت الذخيرة — تم التحويل للسكين الافتراضية</string>
+    <string name="no_ammo_notice">نفدت الذخيرة — بدّل للسلاح الآخر أو التقط صندوق ذخيرة</string>
     <string name="player_eliminated">تم خروجك من الجولة الحالية</string>
+    <string name="crouch_active_badge">انحناء نشط</string>
+    <string name="crouch_sensor_unavailable">مستشعرات الحركة العمودية غير متوفرة بشكل موثوق — يمكنك تفعيل خيار الانحناء البديل من الإعدادات</string>
+    <string name="registered_players_label">عدد اللاعبين المسجلين</string>
 </resources>

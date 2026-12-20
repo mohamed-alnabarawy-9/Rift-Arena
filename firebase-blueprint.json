@@ -32,7 +32,7 @@
         "bestScore": { "type": "integer" },
         "primaryWeaponId": { "type": "string" },
         "secondaryWeaponId": { "type": "string" },
-        "movementMode": { "type": "string", "enum": ["REAL_MOVEMENT", "VIRTUAL_MOVEMENT"] },
+        "movementMode": { "type": "string", "enum": ["REAL_MOVEMENT"] },
         "status": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -169,9 +169,8 @@
         "primaryReserveAmmo": { "type": "integer" },
         "secondaryMagAmmo": { "type": "integer" },
         "secondaryReserveAmmo": { "type": "integer" },
-        "knivesLeft": { "type": "integer" },
-        "glooWallsLeft": { "type": "integer" },
         "movementMode": { "type": "string" },
+        "crouching": { "type": "boolean" },
         "inSafeArena": { "type": "boolean" },
         "distanceFromCenterMeters": { "type": "number" },
         "lat": { "type": "number" },
@@ -187,39 +186,68 @@
         "voiceMuted": { "type": "boolean" },
         "speaking": { "type": "boolean" },
         "lastHitDamage": { "type": "integer" },
+        "lastHitZone": { "type": "string" },
+        "lastHitByUid": { "type": "string" },
+        "lastHitShotId": { "type": "string" },
         "lastHitAtMillis": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["playerUid", "roomHostUid", "username", "team", "hp", "maxHp", "alive", "knivesLeft", "glooWallsLeft", "createdAt", "updatedAt"]
+      "required": ["playerUid", "roomHostUid", "username", "team", "hp", "maxHp", "alive", "createdAt", "updatedAt"]
     },
-    "GlooWall": {
-      "title": "GlooWall",
-      "description": "Synchronized virtual protective wall anchored to real floor.",
+    "GlobalPlayerStats": {
+      "title": "GlobalPlayerStats",
+      "description": "Global unique registered players counter (no personal fields).",
       "type": "object",
       "properties": {
-        "ownerUid": { "type": "string" },
-        "ownerName": { "type": "string" },
-        "roundNumber": { "type": "integer" },
-        "posX": { "type": "number" },
-        "posY": { "type": "number" },
-        "posZ": { "type": "number" },
-        "headingDeg": { "type": "number" },
-        "distanceMeters": { "type": "number" },
-        "hp": { "type": "integer" },
-        "expiresAtMillis": { "type": "integer" },
+        "totalRegisteredPlayers": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalRegisteredPlayers", "updatedAt"]
+    },
+    "PlayerRank": {
+      "title": "PlayerRank",
+      "description": "Immutable per-user registration rank ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "rank": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "ownerName", "roundNumber", "hp", "expiresAtMillis", "createdAt"]
+      "required": ["userId", "rank", "createdAt"]
+    },
+    "ShotEvent": {
+      "title": "ShotEvent",
+      "description": "Immutable shot deduplication record preventing replay damage.",
+      "type": "object",
+      "properties": {
+        "shotId": { "type": "string" },
+        "shooterUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "weaponId": { "type": "string" },
+        "hitZone": { "type": "string", "enum": ["BODY", "HEAD"] },
+        "damage": { "type": "integer" },
+        "hpBefore": { "type": "integer" },
+        "hpAfter": { "type": "integer" },
+        "roundNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shotId", "shooterUid", "targetUid", "weaponId", "hitZone", "damage", "hpBefore", "hpAfter", "roundNumber", "createdAt"]
     },
     "MatchEvent": {
       "title": "MatchEvent",
-      "description": "Immutable event log for combat hits, pauses, and deduplication.",
+      "description": "Immutable event log for combat hits, headshots, pauses, and diagnostics.",
       "type": "object",
       "properties": {
         "actorUid": { "type": "string" },
         "actorName": { "type": "string" },
         "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "weaponId": { "type": "string" },
+        "hitZone": { "type": "string" },
+        "hpBefore": { "type": "integer" },
+        "hpAfter": { "type": "integer" },
+        "shotId": { "type": "string" },
         "type": { "type": "string" },
         "value": { "type": "integer" },
         "roundNumber": { "type": "integer" },
@@ -260,6 +288,8 @@
   },
   "firestore": {
     "/usernames/{nameKey}": { "schema": { "$ref": "#/entities/UsernameClaim" }, "description": "Unique username reservation registry." },
+    "/meta/player_stats": { "schema": { "$ref": "#/entities/GlobalPlayerStats" }, "description": "Global unique registered players count." },
+    "/player_ranks/{userId}": { "schema": { "$ref": "#/entities/PlayerRank" }, "description": "Immutable per-user registration rank ticket." },
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner-isolated player account profile and stats." },
     "/player_cards/{userId}": { "schema": { "$ref": "#/entities/PlayerCard" }, "description": "Public non-PII player badge." },
     "/users/{userId}/friends/{friendId}": { "schema": { "$ref": "#/entities/FriendEntry" }, "description": "Player's friends list." },
@@ -267,7 +297,7 @@
     "/invites/{inviteId}": { "schema": { "$ref": "#/entities/Invite" }, "description": "Friend requests and private room invitations." },
     "/rooms/{roomId}": { "schema": { "$ref": "#/entities/GameRoom" }, "description": "Private-only AR rooms." },
     "/rooms/{roomId}/players/{playerUid}": { "schema": { "$ref": "#/entities/RoomPlayer" }, "description": "Synced player state in private room." },
-    "/rooms/{roomId}/gloo_walls/{wallId}": { "schema": { "$ref": "#/entities/GlooWall" }, "description": "Synced virtual gloo walls." },
+    "/rooms/{roomId}/shot_events/{shotId}": { "schema": { "$ref": "#/entities/ShotEvent" }, "description": "Immutable shot deduplication ledger." },
     "/rooms/{roomId}/events/{eventId}": { "schema": { "$ref": "#/entities/MatchEvent" }, "description": "Immutable match event log." },
     "/rooms/{roomId}/ammo_crates/{crateId}": { "schema": { "$ref": "#/entities/AmmoCrate" }, "description": "Synced safe-zone ammo crates." },
     "/rooms/{roomId}/chat_messages/{messageId}": { "schema": { "$ref": "#/entities/RoomChatMessage" }, "description": "Private room text chat messages restricted to room members." }

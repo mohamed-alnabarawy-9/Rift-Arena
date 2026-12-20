@@ -85,12 +85,10 @@ enum class TeamFormation(
 }
 
 enum class MovementMode(val wireValue: String, val labelAr: String, val descAr: String) {
-    REAL_MOVEMENT("REAL_MOVEMENT", "حركة حقيقية", "التحرك الفعلي بأمان داخل حدود الساحة"),
-    VIRTUAL_MOVEMENT("VIRTUAL_MOVEMENT", "تحكم افتراضي", "التنقل عبر أزرار افتراضية مع ثباتك في مكانك");
+    REAL_MOVEMENT("REAL_MOVEMENT", "حركة حقيقية + استشعار", "التحرك الفعلي بأمان مع كشف الانحناء عبر المستشعرات وARCore");
 
     companion object {
-        fun fromWire(value: String?): MovementMode =
-            entries.firstOrNull { it.wireValue == value } ?: REAL_MOVEMENT
+        fun fromWire(value: String?): MovementMode = REAL_MOVEMENT
     }
 }
 
@@ -122,7 +120,7 @@ enum class RoomStatus(val wireValue: String, val labelAr: String) {
 }
 
 enum class TeamSide(val wireValue: String, val labelAr: String) {
-    ALPHA("ALPHA", "الفريق الأخضر"),
+    ALPHA("ALPHA", "الفريق الأزرق"),
     BRAVO("BRAVO", "الفريق الأحمر"),
     SOLO("SOLO", "فردي");
 
@@ -132,14 +130,24 @@ enum class TeamSide(val wireValue: String, val labelAr: String) {
     }
 }
 
+enum class FireMode(val wireValue: String, val labelAr: String) {
+    SEMI_AUTO("SEMI_AUTO", "نصف آلي"),
+    FULL_AUTO("FULL_AUTO", "آلي مستمر"),
+    BOLT_ACTION("BOLT_ACTION", "طلقة واحدة / تلقيم يدوي")
+}
+
+/**
+ * Final 4 weapon classes specified for RIFT ARENA FPS:
+ * 1. Pistols
+ * 2. Automatic Machine Guns / SMGs
+ * 3. Assault Rifles
+ * 4. Long-Range Sniper Rifles
+ */
 enum class WeaponCategory(val wireValue: String, val labelAr: String, val shortAr: String) {
+    PISTOL("PISTOL", "مسدسات", "مسدس"),
+    AUTOMATIC_SMG("AUTOMATIC_SMG", "رشاشات آلية", "رشاش آلي"),
     ASSAULT_RIFLE("ASSAULT_RIFLE", "بنادق هجومية", "هجومي"),
-    SMG("SMG", "رشاشات خفيفة", "خفيف"),
-    SHOTGUN("SHOTGUN", "بنادق شوتجن", "شوتجن"),
-    SNIPER("SNIPER", "بنادق قنص", "قناصة"),
-    PISTOL("PISTOL", "مسدسات", "مسدسات"),
-    MACHINE_GUN("MACHINE_GUN", "رشاشات ثقيلة", "ثقيل"),
-    EXTRA("EXTRA", "أسلحة خاصة وتكتيكية", "خاص");
+    SNIPER("SNIPER", "قناصات بعيدة المدى", "قناصة");
 
     companion object {
         fun fromWire(value: String?): WeaponCategory =
@@ -148,43 +156,31 @@ enum class WeaponCategory(val wireValue: String, val labelAr: String, val shortA
 }
 
 enum class WeaponMeshStyle {
-    AR_M4,
-    AR_AK,
-    AR_SCAR,
-    SMG_MP40,
-    SMG_P90,
-    SMG_MP5,
-    SHOTGUN_M1887,
-    SHOTGUN_M1014,
-    SHOTGUN_SPAS12,
-    SNIPER_AWM,
-    SNIPER_M82B,
-    SNIPER_ENERGY,
     PISTOL_DEAGLE,
     PISTOL_G18,
     PISTOL_ENERGY,
+    SMG_MP40,
+    SMG_P90,
+    SMG_MP5,
     LMG_M249,
-    LMG_M60,
-    EXTRA_MARKSMAN,
-    EXTRA_ENERGY_BOW,
-    EXTRA_ENERGY_LAUNCHER,
-    EXTRA_COMBAT_KNIFE
+    AR_M4,
+    AR_AK,
+    AR_SCAR,
+    SNIPER_AWM,
+    SNIPER_M82B,
+    SNIPER_ENERGY
 }
 
 enum class WeaponSfxProfile {
-    RIFLE,
-    HEAVY_RIFLE,
-    SMG,
-    SHOTGUN,
-    SNIPER,
-    ENERGY_SNIPER,
     PISTOL,
     HEAVY_PISTOL,
     ENERGY_PISTOL,
+    SMG,
     LMG,
-    BOW,
-    LAUNCHER,
-    KNIFE
+    RIFLE,
+    HEAVY_RIFLE,
+    SNIPER,
+    ENERGY_SNIPER
 }
 
 data class WeaponSpec(
@@ -193,24 +189,28 @@ data class WeaponSpec(
     val nameEn: String,
     val typeAr: String,
     val category: WeaponCategory,
+    val fireMode: FireMode,
     val meshStyle: WeaponMeshStyle,
     val sfxProfile: WeaponSfxProfile,
     val damage: Int,
+    val headshotMultiplier: Float,
     val fireRateMs: Long,
+    val boltCycleMs: Long = 0L,
     val rangeMeters: Int,
     val magSize: Int,
     val reserveAmmo: Int,
     val reloadTimeMs: Long,
     val accuracy: Int,
     val recoilKick: Float,
+    val scopeZoom: Float = 1.6f,
     val accentColor: Color,
-    val metalTint: Color = Color(0xFF2B343C),
+    val metalTint: Color = Color(0xFF283038),
     val descriptionAr: String = "",
-    val isMelee: Boolean = false,
-    val burstCount: Int = 1,
     @DrawableRes val drawableRes: Int? = null
 ) {
     val reserveMax: Int get() = reserveAmmo
+    val isSniper: Boolean get() = category == WeaponCategory.SNIPER
+    val isFullAuto: Boolean get() = fireMode == FireMode.FULL_AUTO
 }
 
 data class AvatarPreset(
@@ -263,6 +263,13 @@ data class PlayerCard(
     val status: String = PlayerPresenceStatus.ONLINE.wireValue,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
+)
+
+data class GlobalPlayerStats(
+    val totalRegisteredPlayers: Long = 0L,
+    val userRank: Long = 0L,
+    val isFirstRegistration: Boolean = false,
+    val lastRefreshedMillis: Long = 0L
 )
 
 data class FriendEntry(
@@ -352,13 +359,12 @@ data class RoomPlayer(
     @get:PropertyName("alive") @set:PropertyName("alive") var alive: Boolean = true,
     val primaryWeaponId: String = "m4_vanguard",
     val secondaryWeaponId: String = "deagle_apex",
-    val activeWeaponSlot: Long = 1L, // 1=Primary, 2=Secondary, 3=Knife
+    val activeWeaponSlot: Long = 1L, // 1=Primary, 2=Secondary
     val primaryMagAmmo: Long = 30L,
     val primaryReserveAmmo: Long = 120L,
     val secondaryMagAmmo: Long = 7L,
     val secondaryReserveAmmo: Long = 35L,
-    val knivesLeft: Long = 10L,
-    val glooWallsLeft: Long = 2L,
+    @get:PropertyName("crouching") @set:PropertyName("crouching") var crouching: Boolean = false,
     val movementMode: String = MovementMode.REAL_MOVEMENT.wireValue,
     @get:PropertyName("inSafeArena") @set:PropertyName("inSafeArena") var inSafeArena: Boolean = true,
     val distanceFromCenterMeters: Double = 0.0,
@@ -375,24 +381,12 @@ data class RoomPlayer(
     @get:PropertyName("voiceMuted") @set:PropertyName("voiceMuted") var voiceMuted: Boolean = true,
     @get:PropertyName("speaking") @set:PropertyName("speaking") var speaking: Boolean = false,
     val lastHitDamage: Long = 0L,
+    val lastHitZone: String = "",
+    val lastHitByUid: String = "",
+    val lastHitShotId: String = "",
     val lastHitAtMillis: Long = 0L,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
-)
-
-data class GlooWall(
-    @DocumentId val docId: String = "",
-    val ownerUid: String = "",
-    val ownerName: String = "",
-    val roundNumber: Long = 1L,
-    val posX: Double = 0.0,
-    val posY: Double = 0.0,
-    val posZ: Double = 2.4,
-    val headingDeg: Double = 0.0,
-    val distanceMeters: Double = 2.4,
-    val hp: Long = 160L,
-    val expiresAtMillis: Long = 0L,
-    val createdAt: Timestamp? = null
 )
 
 data class MatchEvent(
@@ -400,6 +394,12 @@ data class MatchEvent(
     val actorUid: String = "",
     val actorName: String = "",
     val targetUid: String = "",
+    val targetName: String = "",
+    val weaponId: String = "",
+    val hitZone: String = "",
+    val hpBefore: Long = 0L,
+    val hpAfter: Long = 0L,
+    val shotId: String = "",
     val type: String = "",
     val value: Long = 0L,
     val roundNumber: Long = 1L,
@@ -428,11 +428,6 @@ data class RoomChatMessage(
     val createdAt: Timestamp? = null
 )
 
-/**
- * Privacy-safe marker produced by the on-device CameraX silhouette/motion analyzer
- * or manually confirmed during optional CAMERA_SCAN arena setup.
- * Zero personal images or facial data are ever saved or transmitted.
- */
 data class ScannedMarker(
     val id: String,
     val label: String,
@@ -442,21 +437,27 @@ data class ScannedMarker(
     val relZ: Double,
     val headingDeg: Double,
     val confidence: Float,
-    val source: String = "SCAN" // SCAN | MANUAL
+    val source: String = "SCAN"
 )
 
 data class GameSettings(
     val aimSensitivity: Float = 1.0f,
     val reticleSize: Float = 1.0f,
-    val aimAssistEnabled: Boolean = false,
     val sfxVolume: Float = 0.85f,
     val voiceVolume: Float = 0.85f,
     val vibrationEnabled: Boolean = true,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
     val effectsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
     val buttonScale: Float = 1.0f,
-    val twoFingerCompact: Boolean = false,
     val movementMode: MovementMode = MovementMode.REAL_MOVEMENT,
+    val sensorCrouchEnabled: Boolean = true,
+    val crouchSensitivity: Float = 1.0f,
+    val fallbackCrouchToggleEnabled: Boolean = false,
+    val showHudTips: Boolean = true,
+    val tutorialCompleted: Boolean = false,
+    val cachedTotalPlayers: Long = 0L,
+    val cachedPlayerRank: Long = 0L,
+    val lastGlobalStatsRefreshMillis: Long = 0L,
     val privacyForegroundLocationOnly: Boolean = true,
     val privacyNoVideoRecording: Boolean = true
 )

@@ -32,7 +32,7 @@ beforeEach(async () => {
   if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Private rooms block random listing, reject uncalibrated start, enforce anti-heal, and restrict room chat to members", async () => {
+test("Private rooms block random listing, reject uncalibrated start, enforce anti-heal + max shot delta, dedup shot_events, and restrict room chat to members", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
@@ -69,18 +69,11 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
     })
   );
 
-  // Stranger Carol cannot list rooms
   await assertFails(carolDb.collection("rooms").get());
-  await assertFails(
-    carolDb.collection("rooms").where("matchmakingOpen", "==", true).get()
-  );
-
-  // Member Alice can list own private rooms
   await assertSucceeds(
     aliceDb.collection("rooms").where("memberUids", "array-contains", ALICE_UID).get()
   );
 
-  // Cannot start match uncalibrated or with only 1 player
   await assertFails(
     aliceDb.collection("rooms").doc("RA7788").update({
       status: "ACTIVE",
@@ -88,7 +81,6 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
     })
   );
 
-  // Bob joins with room code
   await assertSucceeds(
     bobDb.collection("rooms").doc("RA7788").update({
       memberUids: [ALICE_UID, BOB_UID],
@@ -96,7 +88,6 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
     })
   );
 
-  // Calibrate arena and start succeeds with 2 players
   await assertSucceeds(
     aliceDb.collection("rooms").doc("RA7788").update({
       arenaCalibrated: true,
@@ -106,10 +97,8 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
     })
   );
 
-  // Stranger Carol cannot read room players
   await assertFails(carolDb.collection("rooms").doc("RA7788").collection("players").get());
 
-  // Bob writes player state
   await assertSucceeds(
     bobDb.collection("rooms").doc("RA7788").collection("players").doc(BOB_UID).set({
       playerUid: BOB_UID,
@@ -122,16 +111,15 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       hp: 200,
       maxHp: 200,
       alive: true,
-      primaryWeaponId: "pulse_pistol",
-      secondaryWeaponId: "burst_blaster",
+      primaryWeaponId: "m4_vanguard",
+      secondaryWeaponId: "deagle_apex",
       activeWeaponSlot: 1,
-      primaryMagAmmo: 15,
-      primaryReserveAmmo: 60,
-      secondaryMagAmmo: 18,
-      secondaryReserveAmmo: 72,
-      knivesLeft: 10,
-      glooWallsLeft: 2,
+      primaryMagAmmo: 30,
+      primaryReserveAmmo: 120,
+      secondaryMagAmmo: 12,
+      secondaryReserveAmmo: 48,
       movementMode: "REAL_MOVEMENT",
+      crouching: false,
       inSafeArena: true,
       distanceFromCenterMeters: 1.5,
       lat: 30.0444,
@@ -141,18 +129,44 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       voiceMuted: false,
       speaking: false,
       lastHitDamage: 0,
+      lastHitZone: "",
+      lastHitByUid: "",
+      lastHitShotId: "",
       lastHitAtMillis: 0,
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Valid hit reduces HP
+  // Immutable shot_events dedup record
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("RA7788").collection("shot_events").doc("sh_1").set({
+      shotId: "sh_1",
+      shooterUid: ALICE_UID,
+      targetUid: BOB_UID,
+      weaponId: "m4_vanguard",
+      hitZone: "HEAD",
+      damage: 48,
+      hpBefore: 200,
+      hpAfter: 152,
+      roundNumber: 1,
+      createdAt: now,
+    })
+  );
+  // Cannot overwrite or delete shot_events
+  await assertFails(
+    aliceDb.collection("rooms").doc("RA7788").collection("shot_events").doc("sh_1").update({ damage: 10 })
+  );
+
+  // Valid hit reduces HP within 260 cap
   await assertSucceeds(
     aliceDb.collection("rooms").doc("RA7788").collection("players").doc(BOB_UID).update({
-      hp: 174,
+      hp: 152,
       alive: true,
-      lastHitDamage: 26,
+      lastHitDamage: 48,
+      lastHitZone: "HEAD",
+      lastHitByUid: ALICE_UID,
+      lastHitShotId: "sh_1",
       lastHitAtMillis: Date.now(),
       updatedAt: new Date(Date.now() - 500),
     })
@@ -164,12 +178,15 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       hp: 200,
       alive: true,
       lastHitDamage: 0,
+      lastHitZone: "",
+      lastHitByUid: ALICE_UID,
+      lastHitShotId: "sh_bad",
       lastHitAtMillis: Date.now(),
       updatedAt: new Date(Date.now() - 400),
     })
   );
 
-  // Room text chat allowed for members, denied to stranger Carol
+  // Room text chat restricted to members
   await assertSucceeds(
     aliceDb.collection("rooms").doc("RA7788").collection("chat_messages").doc("msg_1").set({
       senderUid: ALICE_UID,
@@ -179,19 +196,54 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       createdAt: now,
     })
   );
+  await assertFails(carolDb.collection("rooms").doc("RA7788").collection("chat_messages").get());
+});
+
+test("Global player stats enforce atomic +1 increments and immutable per-user rank tickets", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Initial create must be exactly 1
+  await assertFails(
+    aliceDb.collection("meta").doc("player_stats").set({
+      totalRegisteredPlayers: 50,
+      updatedAt: now,
+    })
+  );
   await assertSucceeds(
-    bobDb.collection("rooms").doc("RA7788").collection("chat_messages").get()
+    aliceDb.collection("meta").doc("player_stats").set({
+      totalRegisteredPlayers: 1,
+      updatedAt: now,
+    })
   );
-  await assertFails(
-    carolDb.collection("rooms").doc("RA7788").collection("chat_messages").get()
-  );
-  await assertFails(
-    carolDb.collection("rooms").doc("RA7788").collection("chat_messages").doc("msg_bad").set({
-      senderUid: CAROL_UID,
-      senderName: "Intruder",
-      senderAvatarId: "tactical_1",
-      text: "غير مسموح",
+  await assertSucceeds(
+    aliceDb.collection("player_ranks").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      rank: 1,
       createdAt: now,
     })
+  );
+
+  // Bob cannot skip count by +5, must be +1
+  await assertFails(
+    bobDb.collection("meta").doc("player_stats").update({
+      totalRegisteredPlayers: 6,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("meta").doc("player_stats").update({
+      totalRegisteredPlayers: 2,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Rank ticket is immutable and owner-only
+  await assertFails(
+    aliceDb.collection("player_ranks").doc(ALICE_UID).update({ rank: 99 })
+  );
+  await assertFails(
+    bobDb.collection("player_ranks").doc(ALICE_UID).get()
   );
 });

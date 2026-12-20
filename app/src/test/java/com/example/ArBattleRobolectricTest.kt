@@ -25,6 +25,8 @@ class ArBattleRobolectricTest {
         assertTrue(context.getString(R.string.auth_limitation_note).contains("Google"))
         assertTrue(context.getString(R.string.mic_local_only_notice).contains("محليًا"))
         assertEquals("شات الغرفة", context.getString(R.string.room_chat_title))
+        assertEquals("انحناء نشط", context.getString(R.string.crouch_active_badge))
+        assertEquals("عدد اللاعبين المسجلين", context.getString(R.string.registered_players_label))
         assertEquals(
             "تعذر استخدام هذا الاسم، يوجد لاعب آخر يستخدمه. يرجى اختيار اسم آخر",
             context.getString(R.string.error_username_taken)
@@ -36,21 +38,34 @@ class ArBattleRobolectricTest {
     }
 
     @Test
-    fun `datastore persists settings and movement mode cleanly`() = runTest {
+    fun `datastore persists auto-crouch, tutorial, and offline global stats cache cleanly`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = SettingsRepository(context)
         repo.updateSettings {
             it.copy(
                 aimSensitivity = 1.4f,
-                aimAssistEnabled = true,
-                movementMode = MovementMode.VIRTUAL_MOVEMENT,
+                sensorCrouchEnabled = true,
+                crouchSensitivity = 1.3f,
+                fallbackCrouchToggleEnabled = true,
+                showHudTips = false,
+                tutorialCompleted = true,
+                cachedTotalPlayers = 128L,
+                cachedPlayerRank = 42L,
+                lastGlobalStatsRefreshMillis = 123456L,
+                movementMode = MovementMode.REAL_MOVEMENT,
                 vibrationEnabled = false
             )
         }
         val saved = repo.settingsFlow.first()
         assertEquals(1.4f, saved.aimSensitivity, 0.01f)
-        assertTrue(saved.aimAssistEnabled)
-        assertEquals(MovementMode.VIRTUAL_MOVEMENT, saved.movementMode)
+        assertTrue(saved.sensorCrouchEnabled)
+        assertEquals(1.3f, saved.crouchSensitivity, 0.01f)
+        assertTrue(saved.fallbackCrouchToggleEnabled)
+        assertEquals(false, saved.showHudTips)
+        assertTrue(saved.tutorialCompleted)
+        assertEquals(128L, saved.cachedTotalPlayers)
+        assertEquals(42L, saved.cachedPlayerRank)
+        assertEquals(MovementMode.REAL_MOVEMENT, saved.movementMode)
         assertEquals(false, saved.vibrationEnabled)
     }
 }

@@ -61,7 +61,7 @@ service cloud.firestore {
              (!('bestScore' in data) || (data.bestScore is int && data.bestScore >= 0)) &&
              (!('primaryWeaponId' in data) || (data.primaryWeaponId is string && data.primaryWeaponId.size() <= 64)) &&
              (!('secondaryWeaponId' in data) || (data.secondaryWeaponId is string && data.secondaryWeaponId.size() <= 64)) &&
-             (!('movementMode' in data) || data.movementMode in ['REAL_MOVEMENT', 'VIRTUAL_MOVEMENT']) &&
+             (!('movementMode' in data) || data.movementMode in ['REAL_MOVEMENT']) &&
              (!('status' in data) || (data.status is string && data.status.size() <= 40)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -165,14 +165,13 @@ service cloud.firestore {
              data.alive is bool &&
              (!('primaryWeaponId' in data) || (data.primaryWeaponId is string && data.primaryWeaponId.size() <= 64)) &&
              (!('secondaryWeaponId' in data) || (data.secondaryWeaponId is string && data.secondaryWeaponId.size() <= 64)) &&
-             (!('activeWeaponSlot' in data) || (data.activeWeaponSlot is int && data.activeWeaponSlot in [1, 2, 3])) &&
+             (!('activeWeaponSlot' in data) || (data.activeWeaponSlot is int && data.activeWeaponSlot in [1, 2])) &&
              (!('primaryMagAmmo' in data) || (data.primaryMagAmmo is int && data.primaryMagAmmo >= 0 && data.primaryMagAmmo <= 200)) &&
              (!('primaryReserveAmmo' in data) || (data.primaryReserveAmmo is int && data.primaryReserveAmmo >= 0 && data.primaryReserveAmmo <= 500)) &&
              (!('secondaryMagAmmo' in data) || (data.secondaryMagAmmo is int && data.secondaryMagAmmo >= 0 && data.secondaryMagAmmo <= 200)) &&
              (!('secondaryReserveAmmo' in data) || (data.secondaryReserveAmmo is int && data.secondaryReserveAmmo >= 0 && data.secondaryReserveAmmo <= 500)) &&
-             data.knivesLeft is int && data.knivesLeft >= 0 && data.knivesLeft <= 10 &&
-             data.glooWallsLeft is int && data.glooWallsLeft >= 0 && data.glooWallsLeft <= 2 &&
-             (!('movementMode' in data) || data.movementMode in ['REAL_MOVEMENT', 'VIRTUAL_MOVEMENT']) &&
+             (!('movementMode' in data) || data.movementMode in ['REAL_MOVEMENT']) &&
+             (!('crouching' in data) || data.crouching is bool) &&
              (!('inSafeArena' in data) || data.inSafeArena is bool) &&
              (!('distanceFromCenterMeters' in data) || data.distanceFromCenterMeters is number) &&
              (!('lat' in data) || data.lat is number) &&
@@ -187,23 +186,27 @@ service cloud.firestore {
              (!('damageDealt' in data) || (data.damageDealt is int && data.damageDealt >= 0)) &&
              (!('voiceMuted' in data) || data.voiceMuted is bool) &&
              (!('speaking' in data) || data.speaking is bool) &&
-             (!('lastHitDamage' in data) || (data.lastHitDamage is int && data.lastHitDamage >= 0)) &&
+             (!('lastHitDamage' in data) || (data.lastHitDamage is int && data.lastHitDamage >= 0 && data.lastHitDamage <= 260)) &&
+             (!('lastHitZone' in data) || data.lastHitZone in ['', 'NONE', 'BODY', 'HEAD']) &&
+             (!('lastHitByUid' in data) || (data.lastHitByUid is string && data.lastHitByUid.size() <= 128)) &&
+             (!('lastHitShotId' in data) || (data.lastHitShotId is string && data.lastHitShotId.size() <= 64)) &&
              (!('lastHitAtMillis' in data) || data.lastHitAtMillis is int) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidGlooWall(data) {
-      return data.ownerUid is string && data.ownerUid.size() <= 128 &&
-             data.ownerName is string && data.ownerName.size() <= 40 &&
+    function isValidShotEvent(data) {
+      return data.shotId is string && data.shotId.size() >= 1 && data.shotId.size() <= 64 &&
+             data.shooterUid is string && data.shooterUid.size() <= 128 &&
+             data.targetUid is string && data.targetUid.size() <= 128 &&
+             data.shooterUid != data.targetUid &&
+             data.weaponId is string && data.weaponId.size() <= 64 &&
+             data.hitZone in ['BODY', 'HEAD'] &&
+             data.damage is int && data.damage >= 1 && data.damage <= 260 &&
+             data.hpBefore is int && data.hpBefore >= 1 && data.hpBefore <= 200 &&
+             data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 200 &&
+             data.hpAfter <= data.hpBefore &&
              data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 5 &&
-             (!('posX' in data) || data.posX is number) &&
-             (!('posY' in data) || data.posY is number) &&
-             (!('posZ' in data) || data.posZ is number) &&
-             (!('headingDeg' in data) || data.headingDeg is number) &&
-             (!('distanceMeters' in data) || data.distanceMeters is number) &&
-             data.hp is int && data.hp >= 0 && data.hp <= 250 &&
-             data.expiresAtMillis is int &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -211,6 +214,12 @@ service cloud.firestore {
       return data.actorUid is string && data.actorUid.size() <= 128 &&
              data.actorName is string && data.actorName.size() <= 40 &&
              (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128)) &&
+             (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 40)) &&
+             (!('weaponId' in data) || (data.weaponId is string && data.weaponId.size() <= 64)) &&
+             (!('hitZone' in data) || (data.hitZone is string && data.hitZone.size() <= 16)) &&
+             (!('hpBefore' in data) || (data.hpBefore is int && data.hpBefore >= 0 && data.hpBefore <= 200)) &&
+             (!('hpAfter' in data) || (data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 200)) &&
+             (!('shotId' in data) || (data.shotId is string && data.shotId.size() <= 64)) &&
              data.type is string && data.type.size() >= 1 && data.type.size() <= 40 &&
              (!('value' in data) || data.value is int) &&
              data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 5 &&
@@ -249,6 +258,37 @@ service cloud.firestore {
                        isValidUsernameClaim(incoming());
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(nameKey) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 2b. Global Registered Players Counter (no personal data, atomic +1 only) ---
+    match /meta/player_stats {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       incoming().keys().hasAll(['totalRegisteredPlayers', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['totalRegisteredPlayers', 'updatedAt']) &&
+                       incoming().totalRegisteredPlayers == 1 &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       incoming().keys().hasOnly(['totalRegisteredPlayers', 'updatedAt']) &&
+                       incoming().totalRegisteredPlayers is int &&
+                       incoming().totalRegisteredPlayers == existing().totalRegisteredPlayers + 1 &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- 2c. Immutable Per-User Registration Rank Ticket ---
+    match /player_ranks/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'rank', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'rank', 'createdAt']) &&
+                       incoming().rank is int && incoming().rank >= 1 &&
+                       isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
     }
 
     // --- 3. Private Owner User Profile ---
@@ -388,8 +428,8 @@ service cloud.firestore {
                          request.auth.uid == playerUid &&
                          incoming().playerUid == request.auth.uid &&
                          isRoomMember(roomId) &&
-                         incoming().keys().hasAll(['playerUid', 'roomHostUid', 'username', 'team', 'hp', 'maxHp', 'alive', 'knivesLeft', 'glooWallsLeft', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['playerUid', 'roomHostUid', 'username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'maxHp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'knivesLeft', 'glooWallsLeft', 'movementMode', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasAll(['playerUid', 'roomHostUid', 'username', 'team', 'hp', 'maxHp', 'alive', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['playerUid', 'roomHostUid', 'username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'maxHp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidRoomPlayer(incoming());
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -401,42 +441,32 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            (request.auth.uid == playerUid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'knivesLeft', 'glooWallsLeft', 'movementMode', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitAtMillis', 'updatedAt'])) ||
-                           // Attacker can ONLY reduce HP (no healing / reviving)
+                             incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt'])) ||
+                           // Attacker can ONLY reduce HP (no healing / reviving) & capped single-shot delta <= 260
                            (request.auth.uid != playerUid &&
                              incoming().hp <= existing().hp &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'alive', 'lastHitDamage', 'lastHitAtMillis', 'updatedAt'])) ||
+                             (existing().hp - incoming().hp) <= 260 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'alive', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt'])) ||
                            (existing().roomHostUid == request.auth.uid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['team', 'hp', 'alive', 'knivesLeft', 'glooWallsLeft', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'relX', 'relZ', 'headingDeg', 'lastHitDamage', 'lastHitAtMillis', 'updatedAt']))
+                             incoming().diff(existing()).affectedKeys().hasOnly(['team', 'hp', 'alive', 'crouching', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'relX', 'relZ', 'headingDeg', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(playerUid) &&
                          (request.auth.uid == playerUid || existing().roomHostUid == request.auth.uid);
       }
 
-      // Subcollection: Synchronized Gloo Walls (room members only)
-      match /gloo_walls/{wallId} {
-        allow get: if isSignedIn() && isValidId(roomId) && isValidId(wallId) && isRoomMember(roomId);
+      // Subcollection: Immutable Shot Deduplication Ledger (prevents replay damage)
+      match /shot_events/{shotId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(shotId) && isRoomMember(roomId);
         allow list: if isSignedIn() && isValidId(roomId) && isRoomMember(roomId);
         allow create: if isSignedIn() &&
                          isValidId(roomId) &&
-                         isValidId(wallId) &&
+                         isValidId(shotId) &&
                          isRoomMember(roomId) &&
-                         incoming().ownerUid == request.auth.uid &&
-                         incoming().keys().hasAll(['ownerUid', 'ownerName', 'roundNumber', 'hp', 'expiresAtMillis', 'createdAt']) &&
-                         incoming().keys().hasOnly(['ownerUid', 'ownerName', 'roundNumber', 'posX', 'posY', 'posZ', 'headingDeg', 'distanceMeters', 'hp', 'expiresAtMillis', 'createdAt']) &&
-                         isValidGlooWall(incoming());
-        allow update: if isSignedIn() &&
-                         isValidId(roomId) &&
-                         isValidId(wallId) &&
-                         isRoomMember(roomId) &&
-                         isValidGlooWall(incoming()) &&
-                         incoming().hp <= existing().hp &&
-                         incoming().ownerUid == existing().ownerUid &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['hp']);
-        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(wallId) &&
-                         (existing().ownerUid == request.auth.uid ||
-                           get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid);
+                         incoming().shooterUid == request.auth.uid &&
+                         incoming().keys().hasAll(['shotId', 'shooterUid', 'targetUid', 'weaponId', 'hitZone', 'damage', 'hpBefore', 'hpAfter', 'roundNumber', 'createdAt']) &&
+                         incoming().keys().hasOnly(['shotId', 'shooterUid', 'targetUid', 'weaponId', 'hitZone', 'damage', 'hpBefore', 'hpAfter', 'roundNumber', 'createdAt']) &&
+                         isValidShotEvent(incoming());
+        allow update, delete: if false;
       }
 
       // Subcollection: Immutable Combat & Pause Events
@@ -449,7 +479,7 @@ service cloud.firestore {
                          isRoomMember(roomId) &&
                          incoming().actorUid == request.auth.uid &&
                          incoming().keys().hasAll(['actorUid', 'actorName', 'type', 'roundNumber', 'createdAt']) &&
-                         incoming().keys().hasOnly(['actorUid', 'actorName', 'targetUid', 'type', 'value', 'roundNumber', 'eventTimeMillis', 'createdAt']) &&
+                         incoming().keys().hasOnly(['actorUid', 'actorName', 'targetUid', 'targetName', 'weaponId', 'hitZone', 'hpBefore', 'hpAfter', 'shotId', 'type', 'value', 'roundNumber', 'eventTimeMillis', 'createdAt']) &&
                          isValidMatchEvent(incoming());
         allow update, delete: if false;
       }

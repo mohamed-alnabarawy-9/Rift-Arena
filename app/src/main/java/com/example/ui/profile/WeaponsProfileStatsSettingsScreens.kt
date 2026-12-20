@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Replay
 import com.example.ar.TacticalSfx
 import com.example.data.model.GameSettings
 import com.example.data.model.GraphicsQuality
@@ -117,8 +118,8 @@ fun WeaponsArsenalScreen(
             .safeDrawingPadding()
     ) {
         TacticalTopBar(
-            title = "ترسانة الأسلحة ثلاثية الأبعاد (21 سلاحًا)",
-            subtitle = "7 فئات أسلحة معدنية أصلية بخطوط طاقة زمردية • اسحب للمعاينة بزاوية 360°",
+            title = "ترسانة الأسلحة ثلاثية الأبعاد (13 سلاحًا)",
+            subtitle = "4 فئات أسلحة معدنية أصلية بخطوط طاقة • اسحب للمعاينة بزاوية 360°",
             onBack = onBack,
             trailing = {
                 TacticalPrimaryButton(
@@ -149,7 +150,7 @@ fun WeaponsArsenalScreen(
                         .testTag("weapon_cat_all")
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                        Text("الكل (21)", style = MaterialTheme.typography.labelLarge, color = if (active) TacticalGold else PureWhite)
+                        Text("الكل (13)", style = MaterialTheme.typography.labelLarge, color = if (active) TacticalGold else PureWhite)
                     }
                 }
             }
@@ -242,14 +243,21 @@ fun WeaponsArsenalScreen(
                     }
                     Text(focused.descriptionAr, style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
 
-                    StatBarRow("الضرر", "${focused.damage}", focused.damage / 115f, DangerRed)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusPill(focused.fireMode.labelAr, TacticalGold, dotVisible = false)
+                        StatusPill("الرأس ×${String.format(Locale.ROOT, "%.1f", focused.headshotMultiplier)}", DangerRed, dotVisible = false)
+                        if (focused.isSniper) {
+                            StatusPill("منظار x${focused.scopeZoom.toInt()}", IceBlueGloo, dotVisible = false)
+                        }
+                    }
+                    StatBarRow("الضرر", "${focused.damage}", focused.damage / 130f, DangerRed)
                     val rpm = (60_000L / focused.fireRateMs.coerceAtLeast(1L)).toInt()
-                    StatBarRow("السرعة", "$rpm", rpm / 650f, TacticalGold)
-                    StatBarRow("المدى", "${focused.rangeMeters}م", focused.rangeMeters / 60f, IceBlueGloo)
+                    StatBarRow("السرعة", "$rpm", rpm / 700f, TacticalGold)
+                    StatBarRow("المدى", "${focused.rangeMeters}م", focused.rangeMeters / 90f, IceBlueGloo)
                     StatBarRow("الدقة", "${focused.accuracy}%", focused.accuracy / 100f, HealthGreen)
                     val reloadSec = String.format(Locale.ROOT, "%.1fث", focused.reloadTimeMs / 1000f)
-                    StatBarRow("التلقيم", reloadSec, (1f - (focused.reloadTimeMs / 3500f)).coerceIn(0.1f, 1f), MutedSilver)
-                    StatBarRow("المخزن", "${focused.magSize}/${focused.reserveAmmo}", focused.magSize / 75f, HealthGreen)
+                    StatBarRow("التلقيم", reloadSec, (1f - (focused.reloadTimeMs / 3800f)).coerceIn(0.1f, 1f), MutedSilver)
+                    StatBarRow("المخزن", "${focused.magSize}/${focused.reserveMax}", focused.magSize / 100f, HealthGreen)
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TacticalPrimaryButton(
@@ -526,6 +534,7 @@ private fun StatKpiBox(label: String, value: String, color: Color, modifier: Mod
 fun SettingsScreen(
     settings: GameSettings,
     onUpdate: ((GameSettings) -> GameSettings) -> Unit,
+    onReplayTutorial: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -572,12 +581,36 @@ fun SettingsScreen(
                     SliderSetting("حجم أزرار التحكم", settings.buttonScale, 0.8f..1.35f, "${(settings.buttonScale * 100).toInt()}%") {
                         onUpdate { s -> s.copy(buttonScale = it) }
                     }
-                    ToggleSetting("مساعدة التصويب البسيطة", settings.aimAssistEnabled) {
-                        onUpdate { s -> s.copy(aimAssistEnabled = it) }
+                    ToggleSetting("الانحناء التلقائي بالمستشعرات", settings.sensorCrouchEnabled) {
+                        onUpdate { s -> s.copy(sensorCrouchEnabled = it) }
+                    }
+                    if (settings.sensorCrouchEnabled) {
+                        SliderSetting(
+                            "حساسية استشعار الانحناء",
+                            settings.crouchSensitivity,
+                            0.6f..1.8f,
+                            "${String.format(Locale.ROOT, "%.1f", settings.crouchSensitivity)}x"
+                        ) {
+                            onUpdate { s -> s.copy(crouchSensitivity = it) }
+                        }
+                    }
+                    ToggleSetting("بديل الانحناء (عند غياب المستشعر)", settings.fallbackCrouchToggleEnabled) {
+                        onUpdate { s -> s.copy(fallbackCrouchToggleEnabled = it) }
+                    }
+                    ToggleSetting("عرض نصائح اللعب بالواجهة", settings.showHudTips) {
+                        onUpdate { s -> s.copy(showHudTips = it) }
                     }
                     ToggleSetting("الاهتزاز والمؤثرات الحسية", settings.vibrationEnabled) {
                         onUpdate { s -> s.copy(vibrationEnabled = it) }
                     }
+                    TacticalPrimaryButton(
+                        text = "إعادة عرض الدليل التفاعلي (10 خطوات)",
+                        icon = Icons.Default.Replay,
+                        containerColor = GunmetalCard,
+                        borderColor = TacticalGold,
+                        onClick = onReplayTutorial,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_replay_tutorial_btn")
+                    )
                 }
             }
 
