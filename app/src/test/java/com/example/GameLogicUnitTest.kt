@@ -1,13 +1,18 @@
 package com.example
 
+import com.example.ar.DepthGridSnapshot
 import com.example.data.model.GameMode
 import com.example.data.model.RoomPlayer
 import com.example.data.model.TeamFormation
 import com.example.data.model.WeaponCategory
+import com.example.data.model.FireMode
 import com.example.data.model.WeaponsCatalog
 import com.example.data.repository.GameRulesMath
 import com.example.game.CombatEngine
+import com.example.game.DetectedPosePerson
 import com.example.game.HitZone
+import com.example.game.LineOfSightOutcome
+import com.example.game.ScreenRect
 import com.example.ui.components.WeaponMeshBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,8 +54,8 @@ class GameLogicUnitTest {
         assertEquals(13, WeaponsCatalog.allWeapons.size)
         assertEquals(4, WeaponCategory.entries.size)
         assertEquals(WeaponCategory.entries.toSet(), WeaponsCatalog.allWeapons.map { it.category }.toSet())
-        assertEquals(200, WeaponsCatalog.MAX_HP)
-        assertEquals(260, WeaponsCatalog.MAX_TRUSTED_SHOT_DAMAGE)
+        assertEquals(1000, WeaponsCatalog.MAX_HP)
+        assertEquals(300, WeaponsCatalog.MAX_TRUSTED_SHOT_DAMAGE)
 
         // All sniper rifles must be bolt-action with scope zoom >= 4x
         val snipers = WeaponsCatalog.byCategory(WeaponCategory.SNIPER)
@@ -87,10 +92,39 @@ class GameLogicUnitTest {
             relX = 0.0,
             relZ = 8.0,
             alive = true,
-            hp = 200L
+            hp = 1000L,
+            maxHp = 1000L
         )
 
-        // Looking straight at enemy (azimuth = 0) hits BODY at screen center
+        val now = 10_000L
+        val liveEnemyPose = DetectedPosePerson(
+            centerXNorm = 0.50f,
+            centerYNorm = 0.50f,
+            fullBodyRectNorm = ScreenRect(0.44f, 0.30f, 0.56f, 0.70f),
+            headRectNorm = ScreenRect(0.46f, 0.30f, 0.54f, 0.40f),
+            upperBodyRectNorm = ScreenRect(0.44f, 0.40f, 0.56f, 0.52f),
+            torsoRectNorm = ScreenRect(0.44f, 0.52f, 0.56f, 0.62f),
+            headConfidence = 0.90f,
+            bodyConfidence = 0.90f,
+            upperBodyConfidence = 0.90f,
+            torsoConfidence = 0.90f,
+            limbsConfidence = 0.85f,
+            shoulderSpanNorm = 0.12f,
+            estimatedDistanceMeters = 8.0,
+            trackingId = 1,
+            trackingAgeFrames = 3,
+            trackingLost = false,
+            capturedAtMs = now
+        )
+        val clearDepth = DepthGridSnapshot(
+            width = 10,
+            height = 10,
+            depthMm = ShortArray(100) { 8000.toShort() },
+            validCoverageRatio = 0.90f,
+            timestampMs = now
+        )
+
+        // Looking straight at visible enemy with clear depth hits UPPER_BODY / TORSO at screen center
         val bodyEval = CombatEngine.evaluateCrosshair(
             screenWidth = 1000f,
             screenHeight = 600f,
@@ -101,10 +135,15 @@ class GameLogicUnitTest {
             zoomFactor = 1f,
             myPlayer = me,
             allPlayers = listOf(me, enemy),
-            useGps = false
+            useGps = false,
+            detectedPoses = listOf(liveEnemyPose),
+            poseFrameTimestampMs = now,
+            depthGrid = clearDepth,
+            nowMs = now
         )
+        assertEquals(LineOfSightOutcome.HIT, bodyEval.losOutcome)
         assertNotNull(bodyEval.targeted)
-        assertEquals(HitZone.BODY, bodyEval.hitZone)
+        assertTrue(bodyEval.hitZone in setOf(HitZone.TORSO, HitZone.UPPER_BODY))
 
         // Looking directly at head height hits HEAD
         val headRect = bodyEval.targeted!!.headRect
@@ -118,11 +157,16 @@ class GameLogicUnitTest {
             zoomFactor = 1f,
             myPlayer = me,
             allPlayers = listOf(me, enemy),
-            useGps = false
+            useGps = false,
+            detectedPoses = listOf(liveEnemyPose),
+            poseFrameTimestampMs = now,
+            depthGrid = clearDepth,
+            nowMs = now
         )
+        assertEquals(LineOfSightOutcome.HIT, headEval.losOutcome)
         assertEquals(HitZone.HEAD, headEval.hitZone)
 
-        // Looking 70 degrees away MUST NOT lock onto target
+        // Looking 70 degrees away (no enemy visible in live camera frame) MUST NOT hit or lock onto target
         val awayEval = CombatEngine.evaluateCrosshair(
             screenWidth = 1000f,
             screenHeight = 600f,
@@ -133,18 +177,154 @@ class GameLogicUnitTest {
             zoomFactor = 1f,
             myPlayer = me,
             allPlayers = listOf(me, enemy),
-            useGps = false
+            useGps = false,
+            detectedPoses = emptyList(),
+            depthGrid = clearDepth,
+            nowMs = now
         )
+        assertEquals(LineOfSightOutcome.NOT_VISIBLE, awayEval.losOutcome)
         assertNull(awayEval.targeted)
         assertEquals(HitZone.NONE, awayEval.hitZone)
     }
 
     @Test
+    fun `match uses strictly 2 distinct weapons full-auto rifle and semi-auto pistol`() {
+        assertEquals(2, WeaponsCatalog.matchWeapons.size)
+        val rifle = WeaponsCatalog.matchWeaponBySlot(1L)
+        val pistol = WeaponsCatalog.matchWeaponBySlot(2L)
+        assertEquals("m4_vanguard", rifle.id)
+        assertEquals("رشاش آلي", rifle.nameAr)
+        assertEquals(FireMode.FULL_AUTO, rifle.fireMode)
+        assertEquals(30, rifle.magSize)
+        assertEquals(120, rifle.reserveMax)
+
+        assertEquals("g18_tactical", pistol.id)
+        assertEquals("مسدس عادي", pistol.nameAr)
+        assertEquals(FireMode.SEMI_AUTO, pistol.fireMode)
+        assertEquals(12, pistol.magSize)
+        assertEquals(48, pistol.reserveMax)
+
+        // Rifle & pistol have independent damage and headshot scaling
+        val rifleTorso = CombatEngine.computeShotDamage(rifle, HitZone.TORSO, 10.0)
+        val pistolTorso = CombatEngine.computeShotDamage(pistol, HitZone.TORSO, 10.0)
+        assertNotEquals(rifleTorso, pistolTorso)
+        assertTrue(CombatEngine.computeShotDamage(rifle, HitZone.LIMBS, 10.0) < rifleTorso)
+        assertTrue(CombatEngine.computeShotDamage(rifle, HitZone.UPPER_BODY, 10.0) > rifleTorso)
+        assertTrue(CombatEngine.computeShotDamage(rifle, HitZone.HEAD, 10.0) > rifleTorso)
+    }
+
+    @Test
+    fun `pose detection fuses with enemy, rejects bystanders, and guards low-confidence headshots`() {
+        val me = RoomPlayer(playerUid = "me", username = "Me", team = "ALPHA", alive = true)
+        val enemy = RoomPlayer(playerUid = "enemy", username = "Rival", team = "BRAVO", alive = true, hp = 1000L, maxHp = 1000L)
+        val lowConfPose = DetectedPosePerson(
+            centerXNorm = 0.5f,
+            centerYNorm = 0.5f,
+            fullBodyRectNorm = ScreenRect(0.38f, 0.20f, 0.62f, 0.85f),
+            headRectNorm = ScreenRect(0.44f, 0.20f, 0.56f, 0.34f),
+            upperBodyRectNorm = ScreenRect(0.40f, 0.34f, 0.60f, 0.52f),
+            torsoRectNorm = ScreenRect(0.41f, 0.52f, 0.59f, 0.70f),
+            headConfidence = 0.55f, // below MIN_HEADSHOT_CONFIDENCE (0.72f)
+            bodyConfidence = 0.90f,
+            shoulderSpanNorm = 0.16f,
+            estimatedDistanceMeters = 4.2
+        )
+        // Low-confidence head MUST downgrade safely to UPPER_BODY
+        assertEquals(HitZone.UPPER_BODY, CombatEngine.classifyPoseHitZone(lowConfPose, 0.5f, 0.27f))
+        val now = 20_000L
+        val highConfPose = lowConfPose.copy(
+            headConfidence = 0.88f,
+            upperBodyConfidence = 0.90f,
+            torsoConfidence = 0.90f,
+            limbsConfidence = 0.88f,
+            trackingId = 7,
+            trackingAgeFrames = 4,
+            trackingLost = false,
+            capturedAtMs = now
+        )
+        assertEquals(HitZone.HEAD, CombatEngine.classifyPoseHitZone(highConfPose, 0.5f, 0.27f))
+
+        val clearDepth = DepthGridSnapshot(
+            width = 10,
+            height = 10,
+            depthMm = ShortArray(100) { 4200.toShort() },
+            validCoverageRatio = 0.88f,
+            timestampMs = now
+        )
+
+        // Pose fused with registered alive enemy + fresh clear Depth16 works even when GPS coordinates are identical indoors
+        val fused = CombatEngine.evaluateCrosshair(
+            screenWidth = 1000f,
+            screenHeight = 600f,
+            crosshairX = 500f,
+            crosshairY = 162f,
+            cameraAzimuthDeg = 12f,
+            cameraPitchDeg = 0f,
+            zoomFactor = 1f,
+            myPlayer = me,
+            allPlayers = listOf(me, enemy),
+            useGps = true,
+            detectedPoses = listOf(highConfPose),
+            poseFrameTimestampMs = now,
+            depthGrid = clearDepth,
+            nowMs = now
+        )
+        assertEquals(LineOfSightOutcome.HIT, fused.losOutcome)
+        assertNotNull(fused.targeted)
+        assertTrue(fused.targeted!!.matchedByPose)
+        assertEquals(HitZone.HEAD, fused.hitZone)
+
+        // Bystander detected with NO alive enemies MUST NOT target anyone
+        val bystander = CombatEngine.evaluateCrosshair(
+            screenWidth = 1000f,
+            screenHeight = 600f,
+            crosshairX = 500f,
+            crosshairY = 300f,
+            cameraAzimuthDeg = 0f,
+            cameraPitchDeg = 0f,
+            zoomFactor = 1f,
+            myPlayer = me,
+            allPlayers = listOf(me),
+            useGps = false,
+            detectedPoses = listOf(highConfPose),
+            poseFrameTimestampMs = now,
+            depthGrid = clearDepth,
+            nowMs = now
+        )
+        assertEquals(LineOfSightOutcome.INVALID_TARGET, bystander.losOutcome)
+        assertNull(bystander.targeted)
+        assertTrue(bystander.poseDetectedWithoutMatch)
+        assertEquals(HitZone.NONE, bystander.hitZone)
+    }
+
+    @Test
+    fun `combo tracker advances 10-20-30-40, ignores duplicate shotId, and resets on miss or timeout`() {
+        val tracker = CombatEngine.ComboTracker(timeoutMs = 4000L)
+        assertEquals(10, tracker.recordHit("s1", 1000L).lastPoints)
+        assertEquals(10, tracker.recordHit("s1", 1200L).lastPoints) // duplicate ignored
+        assertEquals(20, tracker.recordHit("s2", 1800L).lastPoints)
+        assertEquals(30, tracker.recordHit("s3", 2400L).lastPoints)
+        assertEquals(40, tracker.recordHit("s4", 3000L).lastPoints)
+        val fifth = tracker.recordHit("s5", 3500L)
+        assertEquals(40, fifth.lastPoints)
+        assertEquals(5, fifth.streak)
+        assertEquals(140, fifth.totalComboPoints)
+
+        // Timeout resets streak back to 0 so next hit starts at +10
+        assertEquals(0, tracker.snapshot(9000L).streak)
+        assertEquals(10, tracker.recordHit("s6", 9100L).lastPoints)
+
+        // Explicit miss resets streak back to 0
+        tracker.recordMiss()
+        assertEquals(0, tracker.snapshot(9200L).streak)
+    }
+
+    @Test
     fun `combat damage applies headshot multiplier, falloff, and hard cap`() {
         val sniper = WeaponsCatalog.byCategory(WeaponCategory.SNIPER).first()
-        val bodyDmg = CombatEngine.computeShotDamage(sniper, HitZone.BODY, 20.0)
+        val bodyDmg = CombatEngine.computeShotDamage(sniper, HitZone.TORSO, 20.0)
         val headDmg = CombatEngine.computeShotDamage(sniper, HitZone.HEAD, 20.0)
-        val farDmg = CombatEngine.computeShotDamage(sniper, HitZone.BODY, 140.0)
+        val farDmg = CombatEngine.computeShotDamage(sniper, HitZone.TORSO, 140.0)
         assertTrue(headDmg > bodyDmg)
         assertTrue(headDmg <= WeaponsCatalog.MAX_TRUSTED_SHOT_DAMAGE)
         assertTrue(farDmg <= bodyDmg)
@@ -172,9 +352,9 @@ class GameLogicUnitTest {
 
     @Test
     fun `damage calculation clamps HP cleanly at zero`() {
-        assertEquals(174, GameRulesMath.calculateRemainingHp(200, 26))
+        assertEquals(974, GameRulesMath.calculateRemainingHp(1000, 26))
         assertEquals(0, GameRulesMath.calculateRemainingHp(30, 64))
-        assertEquals(200, GameRulesMath.calculateRemainingHp(200, -10))
+        assertEquals(1000, GameRulesMath.calculateRemainingHp(1000, -10))
     }
 
     @Test
@@ -240,7 +420,8 @@ class GameLogicUnitTest {
             arenaCalibrated = true,
             playerCount = 2,
             allPlayersReady = true,
-            allPlayersInSafeArena = false
+            allPlayersInSafeArena = false,
+            entryMode = "GPS_AR"
         )
         assertTrue(outOfArena != null && outOfArena.contains("خارج حدود"))
 

@@ -6,9 +6,11 @@ import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import java.util.concurrent.Executors
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -95,12 +97,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.app.Activity
+import android.opengl.GLSurfaceView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ar.ArCoreDepthStatus
+import com.example.ar.ArCoreHelper
+import com.example.ar.ArCoreSessionController
 import com.example.ar.ArCoreStatus
+import com.example.ar.ArTrackingHealth
+import com.example.ar.CloudAnchorSyncState
 import com.example.ar.CrouchSensorState
 import com.example.ar.MicTelemetry
+import com.example.ar.MultiPersonPoseTracker
 import com.example.ar.OrientationState
+import com.example.ar.PoseDetectionAnalyzer
+import com.example.ar.PoseDetectionFrame
+import com.example.ar.SharedArSnapshot
 import com.example.ar.TacticalSfx
 import com.example.ar.observeAutoCrouch
 import com.example.ar.observeDeviceOrientation
@@ -110,7 +123,7 @@ import com.example.data.model.AmmoCrate
 import com.example.data.model.ArenaEntryMode
 import com.example.data.model.GameRoom
 import com.example.data.model.GameSettings
-import com.example.data.model.GlobalPlayerStats
+import com.example.data.model.GraphicsQuality
 import com.example.data.model.MatchEvent
 import com.example.data.model.RoomChatMessage
 import com.example.data.model.RoomPlayer
@@ -119,7 +132,9 @@ import com.example.data.model.TeamSide
 import com.example.data.model.WeaponSpec
 import com.example.data.model.WeaponsCatalog
 import com.example.game.CombatEngine
+import com.example.game.ComboSnapshot
 import com.example.game.HitZone
+import com.example.game.LineOfSightOutcome
 import com.example.ui.components.FirstPersonWeapon3DView
 import com.example.ui.components.TacticalPrimaryButton
 import com.example.ui.theme.ChakraPetchFontFamily
@@ -145,7 +160,7 @@ fun ArBattleScreen(
     myPlayer: RoomPlayer,
     ammoCrates: List<AmmoCrate>,
     matchEvents: List<MatchEvent>,
-    globalStats: GlobalPlayerStats,
+    comboState: ComboSnapshot,
     settings: GameSettings,
     arStatus: ArCoreStatus,
     onFire: (
@@ -153,8 +168,10 @@ fun ArBattleScreen(
         hitZone: HitZone,
         distanceMeters: Double,
         shotId: String,
+        shooterAzimuthDeg: Double,
+        trackingSource: String,
         onOutOfAmmo: () -> Unit,
-        onHit: (damage: Int, hitZone: HitZone, eliminated: Boolean) -> Unit
+        onHit: (damage: Int, hitZone: HitZone, eliminated: Boolean, combo: ComboSnapshot) -> Unit
     ) -> Unit,
     onReload: () -> Unit,
     onSwitchSlot: (Long) -> Unit,
@@ -163,6 +180,20 @@ fun ArBattleScreen(
     onToggleVoiceMute: (Boolean) -> Unit,
     onMicSpeakingChanged: (Boolean) -> Unit = {},
     onSyncSpatialPose: (headingDeg: Double) -> Unit = {},
+    onSyncFullSharedPose: (
+        sharedX: Double,
+        sharedY: Double,
+        sharedZ: Double,
+        sharedQx: Double,
+        sharedQy: Double,
+        sharedQz: Double,
+        sharedQw: Double,
+        headingDeg: Double,
+        trackingState: String,
+        trackingConfidence: Double,
+        depthOccluded: Boolean,
+        arStatus: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     chatMessages: List<RoomChatMessage> = emptyList(),
     onSendChatMessage: (String) -> Unit = {},
     onCompleteTutorial: () -> Unit = {},
@@ -251,10 +282,112 @@ fun ArBattleScreen(
         }
     }
 
-    // Active weapon state (strictly Slot 1 or Slot 2 — NO knife slot)
+    // Real ARCore single camera owner (used in SHARED_AR when device supports ARCore)
+    val useArCoreOwner = entryMode == ArenaEntryMode.SHARED_AR && arStatus.supported
+    var poseFrame by remember { mutableStateOf(PoseDetectionFrame()) }
+    var multiPosePeople by remember { mutableStateOf<List<com.example.game.DetectedPosePerson>>(emptyList()) }
+    var multiPoseCapturedAtMs by remember { mutableLongStateOf(0L) }
+    var multiPoseActive by remember { mutableStateOf(false) }
+    var losClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val shotDeduplicator = remember { CombatEngine.ShotDeduplicator() }
+    var depthStatus by remember { mutableStateOf(ArCoreDepthStatus()) }
+    var depthProbeDone by remember { mutableStateOf(false) }
+    var arSnapshot by remember { mutableStateOf(SharedArSnapshot()) }
+
+    // Periodic clock tick ensures stale pose/depth frames expire automatically in HUD even if camera stalls
+    LaunchedEffect(Unit) {
+        while (true) {
+            losClockMs = System.currentTimeMillis()
+            delay(120L)
+        }
+    }
+
+    val activity = context as? Activity
+    val multiPoseTracker = remember { MultiPersonPoseTracker(context, maxPoses = 4) }
+    val arSessionController = remember(useArCoreOwner) {
+        if (useArCoreOwner) {
+            ArCoreSessionController(context) { frame ->
+                val bmp = frame.bitmapForPose
+                if (bmp != null) {
+                    try {
+                        val tracked = multiPoseTracker.detectPeople(bmp, frame.timestampMs)
+                        multiPosePeople = tracked
+                        multiPoseCapturedAtMs = frame.timestampMs
+                        multiPoseActive = multiPoseTracker.isAvailable
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+        } else {
+            null
+        }
+    }
+    var arGlSurface by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+    LaunchedEffect(arSessionController, hasCameraPermission) {
+        if (arSessionController != null && hasCameraPermission) {
+            arSessionController.resume(activity)
+            arGlSurface?.onResume()
+            depthProbeDone = true
+            arSessionController.state.collect { snap ->
+                arSnapshot = snap
+            }
+        }
+    }
+
+    LaunchedEffect(arSessionController, room.cloudAnchorId, arSnapshot.trackingHealth) {
+        if (arSessionController != null &&
+            room.cloudAnchorId.isNotBlank() &&
+            arSnapshot.trackingHealth == ArTrackingHealth.TRACKING &&
+            arSnapshot.cloudAnchorState == CloudAnchorSyncState.IDLE
+        ) {
+            arSessionController.requestResolveCloudAnchor(room.cloudAnchorId)
+        }
+    }
+
+    LaunchedEffect(arSnapshot.cameraPoseShared, arSnapshot.trackingHealth, room.status) {
+        if (arSessionController != null && roomStatus == RoomStatus.ACTIVE) {
+            val p = arSnapshot.cameraPoseShared
+            onSyncFullSharedPose(
+                p.position.x.toDouble(),
+                p.position.y.toDouble(),
+                p.position.z.toDouble(),
+                p.rotation.x.toDouble(),
+                p.rotation.y.toDouble(),
+                p.rotation.z.toDouble(),
+                p.rotation.w.toDouble(),
+                p.rotation.forwardYawDeg().toDouble(),
+                arSnapshot.trackingHealth.wireValue,
+                if (arSnapshot.trackingHealth == ArTrackingHealth.TRACKING) 1.0 else 0.2,
+                false,
+                if (arSnapshot.depthActive) "ARCORE_DEPTH_ACTIVE" else "ARCORE_TRACKING"
+            )
+        }
+    }
+
+    LaunchedEffect(hasCameraPermission, useArCoreOwner) {
+        if (hasCameraPermission && !useArCoreOwner && !depthProbeDone) {
+            depthStatus = ArCoreHelper.probeDepthSupport(context)
+            depthProbeDone = true
+        }
+    }
+
+    DisposableEffect(arSessionController) {
+        onDispose {
+            arGlSurface?.onPause()
+            arSessionController?.pause()
+            arSessionController?.destroy()
+            multiPoseTracker.close()
+        }
+    }
+
+    // Active weapon state — strictly 2 approved weapons in match:
+    // Slot 1: رشاش آلي (30/120, FULL_AUTO)
+    // Slot 2: مسدس عادي (12/48, SEMI_AUTO)
     val activeSlot = if (myPlayer.activeWeaponSlot == 2L) 2L else 1L
-    val activeWeapon: WeaponSpec = remember(activeSlot, myPlayer.primaryWeaponId, myPlayer.secondaryWeaponId) {
-        WeaponsCatalog.byId(if (activeSlot == 2L) myPlayer.secondaryWeaponId else myPlayer.primaryWeaponId)
+    val activeWeapon: WeaponSpec = remember(activeSlot) {
+        WeaponsCatalog.matchWeaponBySlot(activeSlot)
     }
     val currentMag = if (activeSlot == 2L) myPlayer.secondaryMagAmmo else myPlayer.primaryMagAmmo
     val currentReserve = if (activeSlot == 2L) myPlayer.secondaryReserveAmmo else myPlayer.primaryReserveAmmo
@@ -270,28 +403,53 @@ fun ArBattleScreen(
     var boltCycling by remember { mutableStateOf(false) }
     var boltTrigger by remember { mutableIntStateOf(0) }
     var scopeOpen by remember { mutableStateOf(false) }
+    var switchTarget by remember { mutableFloatStateOf(0f) }
     var fireHeld by remember { mutableStateOf(false) }
     var lastFireAt by remember { mutableLongStateOf(0L) }
     var manualPanYaw by remember { mutableFloatStateOf(0f) }
     var manualPanPitch by remember { mutableFloatStateOf(0f) }
     var hitMarkerDamage by remember { mutableIntStateOf(0) }
-    var hitMarkerHeadshot by remember { mutableStateOf(false) }
+    var hitMarkerZone by remember { mutableStateOf(HitZone.NONE) }
     var hitMarkerElim by remember { mutableStateOf(false) }
     var hitMarkerVisible by remember { mutableStateOf(false) }
     var outOfAmmoFlash by remember { mutableStateOf(false) }
     var showChatOverlay by remember { mutableStateOf(false) }
+
+    // Incoming damage vignette + directional hit indicator
+    var lastSeenIncomingShotId by remember { mutableStateOf(myPlayer.lastHitShotId) }
+    var incomingDamageTarget by remember { mutableFloatStateOf(0f) }
+    var incomingHitDirDeg by remember { mutableFloatStateOf(0f) }
+    val animatedIncomingDamage by animateFloatAsState(
+        targetValue = incomingDamageTarget,
+        animationSpec = tween(durationMillis = if (incomingDamageTarget > 0f) 90 else 680),
+        label = "incoming_damage"
+    )
+    LaunchedEffect(incomingDamageTarget) {
+        if (incomingDamageTarget > 0f) {
+            delay(110L)
+            incomingDamageTarget = 0f
+        }
+    }
 
     // 10-step tutorial & concise rotating left HUD tips
     var tutorialVisible by remember { mutableStateOf(!settings.tutorialCompleted) }
     var tutorialStep by remember { mutableIntStateOf(0) }
     var tipIndex by remember { mutableIntStateOf(0) }
 
-    // Reset scope/reload cleanly on slot switch
+    // Smooth weapon-switch drop/raise animation on slot toggle
+    val animatedSwitch by animateFloatAsState(
+        targetValue = switchTarget,
+        animationSpec = tween(durationMillis = 150),
+        label = "weapon_switch"
+    )
     LaunchedEffect(activeSlot) {
         reloading = false
         boltCycling = false
         scopeOpen = false
         progressiveRecoil = 0f
+        switchTarget = 1f
+        delay(120L)
+        switchTarget = 0f
     }
 
     LaunchedEffect(reloadTrigger) {
@@ -359,13 +517,28 @@ fun ArBattleScreen(
     val screenShakeX = if (settings.vibrationEnabled && muzzleFlash) ((Math.random().toFloat() - 0.5f) * 8f) else 0f
     val screenShakeY = if (settings.vibrationEnabled && muzzleFlash) (4f * activeWeapon.recoilKick) else 0f
 
-    val zoomFactor = when {
-        scopeOpen && activeWeapon.isSniper -> activeWeapon.scopeZoom.coerceAtLeast(4f)
-        scopeOpen -> 1.85f
-        else -> 1f
-    }
+    val zoomFactor = if (scopeOpen) 1.65f else 1f
     val effectiveAzimuth = (orientation.azimuthDeg + manualPanYaw + 360f) % 360f
     val effectivePitch = (orientation.pitchDeg + manualPanPitch).coerceIn(-35f, 35f)
+
+    // Detect real incoming hits synced via Firestore and trigger edge damage feedback
+    LaunchedEffect(myPlayer.lastHitShotId, myPlayer.lastHitAtMillis) {
+        val shotId = myPlayer.lastHitShotId
+        if (shotId.isNotBlank() && shotId != lastSeenIncomingShotId) {
+            lastSeenIncomingShotId = shotId
+            val ageMs = System.currentTimeMillis() - myPlayer.lastHitAtMillis
+            if (myPlayer.lastHitDamage > 0L && ageMs < 6000L) {
+                incomingDamageTarget = (myPlayer.lastHitDamage.toFloat() / 120f).coerceIn(0.32f, 1f)
+                incomingHitDirDeg = CombatEngine.normalizeAngleDelta(
+                    (myPlayer.lastHitFromAzimuthDeg.toFloat() - effectiveAzimuth)
+                )
+                TacticalSfx.playIncomingDamage(settings.sfxVolume > 0f)
+                if (settings.vibrationEnabled && !settings.reduceDamageEffects) {
+                    triggerHaptic(context, 42L)
+                }
+            }
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -375,7 +548,22 @@ fun ArBattleScreen(
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
 
-        // Strictly manual center-crosshair evaluation against real hitbox rects (NO aim lock!)
+        val effectivePoses = if (useArCoreOwner && multiPoseActive) multiPosePeople else poseFrame.persons
+        val effectivePoseTimestampMs = if (useArCoreOwner && multiPoseActive) multiPoseCapturedAtMs else poseFrame.timestampMs
+        val effectiveDepthGrid = if (useArCoreOwner) arSnapshot.latestDepthGrid else null
+        val arTrackingSafe = if (useArCoreOwner) {
+            arSnapshot.trackingHealth.isHitRegistrationSafe && !arSnapshot.trackingJumpRejected
+        } else {
+            true
+        }
+        val requireSharedOrigin = useArCoreOwner && room.sharedOriginReady
+        val effectiveSharedOriginReady = if (useArCoreOwner) {
+            arSnapshot.sharedOriginReady || !room.sharedOriginReady
+        } else {
+            true
+        }
+
+        // Strict Real Line of Sight manual crosshair evaluation (fail-closed, ZERO spatial fallback!)
         val evaluation = remember(
             screenW,
             screenH,
@@ -384,7 +572,15 @@ fun ArBattleScreen(
             zoomFactor,
             myPlayer,
             players,
-            entryMode
+            entryMode,
+            effectivePoses,
+            effectivePoseTimestampMs,
+            effectiveDepthGrid,
+            arSnapshot.centerDepthMeters,
+            arTrackingSafe,
+            requireSharedOrigin,
+            effectiveSharedOriginReady,
+            losClockMs
         ) {
             CombatEngine.evaluateCrosshair(
                 screenWidth = screenW,
@@ -396,18 +592,40 @@ fun ArBattleScreen(
                 zoomFactor = zoomFactor,
                 myPlayer = myPlayer,
                 allPlayers = players,
-                useGps = entryMode == ArenaEntryMode.GPS_AR
+                useGps = entryMode == ArenaEntryMode.GPS_AR,
+                detectedPoses = effectivePoses,
+                depthMetersAtCenter = arSnapshot.centerDepthMeters?.toDouble(),
+                depthGrid = effectiveDepthGrid,
+                arTrackingSafe = arTrackingSafe,
+                requireSharedOriginForAr = requireSharedOrigin,
+                sharedOriginReady = effectiveSharedOriginReady,
+                poseFrameTimestampMs = effectivePoseTimestampMs,
+                nowMs = losClockMs
             )
         }
 
-        // Latest refs for continuous auto-fire coroutine loop
+        // Latest refs for continuous auto-fire coroutine loop & atomic fire-time validation
         val latestWeapon by rememberUpdatedState(activeWeapon)
         val latestMag by rememberUpdatedState(currentMag)
-        val latestEval by rememberUpdatedState(evaluation)
         val latestFrozen by rememberUpdatedState(isFrozen)
         val latestAlive by rememberUpdatedState(myPlayer.alive)
         val latestReloading by rememberUpdatedState(reloading)
         val latestBolt by rememberUpdatedState(boltCycling)
+        val latestAzimuth by rememberUpdatedState(effectiveAzimuth)
+        val latestPitch by rememberUpdatedState(effectivePitch)
+        val latestZoom by rememberUpdatedState(zoomFactor)
+        val latestScreenW by rememberUpdatedState(screenW)
+        val latestScreenH by rememberUpdatedState(screenH)
+        val latestMyPlayer by rememberUpdatedState(myPlayer)
+        val latestPlayers by rememberUpdatedState(players)
+        val latestUseGps by rememberUpdatedState(entryMode == ArenaEntryMode.GPS_AR)
+        val latestPoses by rememberUpdatedState(effectivePoses)
+        val latestPoseTs by rememberUpdatedState(effectivePoseTimestampMs)
+        val latestDepthGrid by rememberUpdatedState(effectiveDepthGrid)
+        val latestCenterDepth by rememberUpdatedState(arSnapshot.centerDepthMeters?.toDouble())
+        val latestTrackingSafe by rememberUpdatedState(arTrackingSafe)
+        val latestRequireOrigin by rememberUpdatedState(requireSharedOrigin)
+        val latestOriginReady by rememberUpdatedState(effectiveSharedOriginReady)
 
         fun executeSingleShot() {
             val wpn = latestWeapon
@@ -425,54 +643,90 @@ fun ArBattleScreen(
             muzzleFlash = true
             shellTrigger += 1
             TacticalSfx.playWeaponFire(wpn.sfxProfile, settings.sfxVolume > 0f)
-            if (settings.vibrationEnabled) triggerHaptic(context, if (wpn.isSniper) 48L else 24L)
+            if (settings.vibrationEnabled) triggerHaptic(context, 22L)
 
-            if (wpn.isSniper) {
-                boltCycling = true
-                boltTrigger += 1
-            }
-
-            val target = latestEval.targeted
             val shotId = "sh_${UUID.randomUUID().toString().take(12)}"
+            // Atomic fire-time revalidation against exact wall-clock TTLs & ShotDeduplicator
+            val evalNow = CombatEngine.evaluateCrosshair(
+                screenWidth = latestScreenW,
+                screenHeight = latestScreenH,
+                crosshairX = latestScreenW * 0.5f,
+                crosshairY = latestScreenH * 0.5f,
+                cameraAzimuthDeg = latestAzimuth,
+                cameraPitchDeg = latestPitch,
+                zoomFactor = latestZoom,
+                myPlayer = latestMyPlayer,
+                allPlayers = latestPlayers,
+                useGps = latestUseGps,
+                detectedPoses = latestPoses,
+                depthMetersAtCenter = latestCenterDepth,
+                depthGrid = latestDepthGrid,
+                arTrackingSafe = latestTrackingSafe,
+                requireSharedOriginForAr = latestRequireOrigin,
+                sharedOriginReady = latestOriginReady,
+                poseFrameTimestampMs = latestPoseTs,
+                nowMs = now,
+                shotId = shotId,
+                shotDeduplicator = shotDeduplicator
+            )
+            val target = evalNow.targeted
+            val validEnemy = evalNow.losOutcome == LineOfSightOutcome.HIT &&
+                target != null && !target.isFriendly && target.player.alive
             onFire(
-                if (target != null && !target.isFriendly) target.player else null,
-                if (target != null && !target.isFriendly) latestEval.hitZone else HitZone.NONE,
-                target?.distanceMeters ?: 0.0,
+                if (validEnemy) target.player else null,
+                if (validEnemy) evalNow.hitZone else HitZone.NONE,
+                if (validEnemy) target.distanceMeters else 0.0,
                 shotId,
+                latestAzimuth.toDouble(),
+                evalNow.trackingSource,
                 {
                     TacticalSfx.playEmptyClick(settings.sfxVolume > 0f)
                     outOfAmmoFlash = true
                 },
-                { dmg, zone, elim ->
+                { dmg, zone, elim, _ ->
                     if (zone == HitZone.HEAD) TacticalSfx.playHeadshot(settings.sfxVolume > 0f)
                     else TacticalSfx.playHit(settings.sfxVolume > 0f)
                     hitMarkerDamage = dmg
-                    hitMarkerHeadshot = zone == HitZone.HEAD
+                    hitMarkerZone = zone
                     hitMarkerElim = elim
                     hitMarkerVisible = true
                 }
             )
         }
 
-        // Continuous full-auto spray while FIRE button is held (stops immediately on release)
+        // Continuous full-auto spray strictly ONLY for FULL_AUTO rifle (stops immediately on release).
+        // Semi-auto pistol NEVER enters this loop even when held.
         LaunchedEffect(fireHeld, activeWeapon.id, isFrozen) {
             if (!fireHeld || isFrozen) return@LaunchedEffect
             if (activeWeapon.isFullAuto) {
                 while (fireHeld && !latestFrozen && latestAlive && !latestReloading) {
                     executeSingleShot()
-                    delay(latestWeapon.fireRateMs.coerceAtLeast(65L))
+                    delay(latestWeapon.fireRateMs.coerceAtLeast(80L))
                 }
             }
         }
 
-        // 1. Live Rear Camera Feed
-        if (hasCameraPermission) {
-            LiveCameraPreview(
+        // 1. Single-owner camera preview: ARCore GLSurfaceView in SHARED_AR (when supported), else CameraX fallback
+        if (hasCameraPermission && useArCoreOwner && arSessionController != null) {
+            AndroidView(
+                factory = { ctx ->
+                    GLSurfaceView(ctx).also { gl ->
+                        arSessionController.attachSurfaceView(gl)
+                        arGlSurface = gl
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .offset { IntOffset(screenShakeX.roundToInt(), screenShakeY.roundToInt()) }
             )
-        } else {
+        } else if (hasCameraPermission && depthProbeDone) {
+            LiveCameraPreview(
+                onPoseFrame = { poseFrame = it },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset { IntOffset(screenShakeX.roundToInt(), screenShakeY.roundToInt()) }
+            )
+        } else if (!hasCameraPermission) {
             Box(
                 modifier = Modifier.fillMaxSize().background(ObsidianBlack),
                 contentAlignment = Alignment.Center
@@ -531,28 +785,63 @@ fun ArBattleScreen(
             }
         }
 
-        // 4. Target Bracket Overlay (red bracket + downward arrow + name + HP ONLY on hovered target)
+        // 4. Reference-matched Target Marker (small green downward GTA-style arrow — NO big red frame!)
         TargetBracketOverlay(evaluation = evaluation)
 
-        // 5. Sniper Optical Scope Vignette Overlay
-        if (scopeOpen && activeWeapon.isSniper) {
-            SniperScopeOverlay(zoomLabel = "x${activeWeapon.scopeZoom.toInt()}")
-        }
+        // 4b. Transparent Red Screen-Edge Incoming Damage Vignette + Directional Arc
+        IncomingDamageOverlay(
+            intensity = animatedIncomingDamage,
+            directionAngleDeg = incomingHitDirDeg,
+            reduceEffects = settings.reduceDamageEffects
+        )
 
-        // 6. Center Crisp Crosshair + Hit Marker & Headshot Feedback
+        // 5. Center Crisp Green Crosshair + Hit Marker + Combo Badge + Honest Bystander Notice
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (!(scopeOpen && activeWeapon.isSniper)) {
-                AimReticle(
-                    sizeScale = settings.reticleSize,
-                    targeted = evaluation.targeted != null && !evaluation.targeted.isFriendly,
-                    hitActive = hitMarkerVisible
-                )
-            }
+            AimReticle(
+                sizeScale = settings.reticleSize,
+                targeted = evaluation.losOutcome == LineOfSightOutcome.HIT &&
+                    evaluation.targeted != null &&
+                    !evaluation.targeted.isFriendly,
+                hitActive = hitMarkerVisible,
+                aimFocused = scopeOpen
+            )
             if (hitMarkerVisible) {
                 HitMarkerOverlay(
                     damage = hitMarkerDamage,
-                    isHeadshot = hitMarkerHeadshot,
+                    hitZone = hitMarkerZone,
                     eliminated = hitMarkerElim
+                )
+            }
+            ComboBadgeOverlay(
+                combo = comboState,
+                modifier = Modifier.offset(y = (-84).dp)
+            )
+            if (evaluation.blockedReasonAr != null) {
+                Text(
+                    text = evaluation.blockedReasonAr,
+                    color = when (evaluation.losOutcome) {
+                        LineOfSightOutcome.BLOCKED_BY_COVER,
+                        LineOfSightOutcome.DEPTH_UNRELIABLE -> TacticalGold
+                        else -> DangerRed
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .offset(y = 42.dp)
+                        .background(Color(0xCC0A0D0F), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("hud_los_blocked_reason")
+                )
+            } else if (evaluation.poseDetectedWithoutMatch) {
+                Text(
+                    text = "شخص خارج المباراة — لا يُحتسب هدفًا",
+                    color = TacticalGold,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .offset(y = 42.dp)
+                        .background(Color(0xB80A0D0F), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
             if (outOfAmmoFlash) {
@@ -562,31 +851,34 @@ fun ArBattleScreen(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Black,
                     modifier = Modifier
-                        .offset(y = 36.dp)
+                        .offset(y = 68.dp)
                         .background(Color(0xCC0A0D0F), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
 
-        // 7. First-Person 3D Metallic Weapon + Two Gloved Hands (Bottom-Center, hidden inside sniper scope)
-        if (!(scopeOpen && activeWeapon.isSniper)) {
-            FirstPersonWeapon3DView(
-                weapon = activeWeapon,
-                recoil = animatedRecoil,
-                muzzleFlash = muzzleFlash,
-                reloading = reloading,
-                boltCycling = boltCycling,
-                shellProgress = shellProgress,
-                crouching = effectiveCrouching,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 32.dp)
-                    .size(width = 320.dp, height = 195.dp)
-            )
-        }
+        // 6. First-Person 3D Metallic Weapon + Two Gloved Hands (Bottom-Center)
+        FirstPersonWeapon3DView(
+            weapon = activeWeapon,
+            recoil = animatedRecoil,
+            muzzleFlash = muzzleFlash,
+            reloading = reloading,
+            boltCycling = false,
+            shellProgress = shellProgress,
+            crouching = effectiveCrouching,
+            tiltRollDeg = orientation.rollDeg,
+            tiltPitchDeg = orientation.pitchDeg,
+            aimFocused = scopeOpen,
+            switchProgress = animatedSwitch,
+            highQuality = settings.graphicsQuality != GraphicsQuality.LOW,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 32.dp)
+                .size(width = 330.dp, height = 200.dp)
+        )
 
-        // 8. Bottom-Center HP 200 / 200 Bar with White Heart Icon & Bright Green Fill
+        // 7. Bottom-Center HP 1000 / 1000 Bar with White Heart Icon & Bright Green Fill
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -598,6 +890,7 @@ fun ArBattleScreen(
                 .background(Color(0xCC0A0D0F))
                 .border(1.4.dp, SteelBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp)
+                .testTag("hud_hp_bar")
         ) {
             Box(
                 modifier = Modifier
@@ -609,9 +902,9 @@ fun ArBattleScreen(
             ) {
                 Icon(Icons.Default.Favorite, contentDescription = "الصحة", tint = PureWhite, modifier = Modifier.size(16.dp))
             }
-            Column(modifier = Modifier.width(195.dp)) {
+            Column(modifier = Modifier.width(205.dp)) {
                 Text(
-                    text = "HP ${myPlayer.hp} / ${myPlayer.maxHp.coerceAtLeast(200L)}",
+                    text = "HP ${myPlayer.hp} / ${myPlayer.maxHp.coerceAtLeast(1000L)}",
                     fontFamily = ChakraPetchFontFamily,
                     color = PureWhite,
                     fontSize = 11.sp,
@@ -625,7 +918,7 @@ fun ArBattleScreen(
                         .background(Color(0xFF12181D))
                         .border(1.dp, Color.Black, RoundedCornerShape(5.dp))
                 ) {
-                    val ratio = (myPlayer.hp.toFloat() / myPlayer.maxHp.coerceAtLeast(200L).toFloat()).coerceIn(0f, 1f)
+                    val ratio = (myPlayer.hp.toFloat() / myPlayer.maxHp.coerceAtLeast(1000L).toFloat()).coerceIn(0f, 1f)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(ratio)
@@ -669,9 +962,30 @@ fun ArBattleScreen(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = if (entryMode == ArenaEntryMode.CAMERA_SCAN) "مسح كاميرا" else if (myPlayer.inSafeArena) "GPS آمن" else "خارج الحدود",
-                        color = if (entryMode == ArenaEntryMode.CAMERA_SCAN || myPlayer.inSafeArena) HealthGreen else DangerRed,
-                        fontSize = 10.sp,
+                        text = buildString {
+                            if (useArCoreOwner) {
+                                append("ARCore ")
+                                append(if (arSnapshot.trackingHealth == ArTrackingHealth.TRACKING) "مستقر" else "محدود")
+                                if (arSnapshot.depthActive) append(" • Depth16")
+                                if (multiPoseActive) append(" • MultiPose")
+                                if (arSnapshot.fps > 1f) append(" • ${arSnapshot.fps.toInt()}fps")
+                            } else {
+                                append(
+                                    when (entryMode) {
+                                        ArenaEntryMode.SHARED_AR -> "AR توافقي"
+                                        ArenaEntryMode.CAMERA_SCAN -> "مسح كاميرا"
+                                        ArenaEntryMode.GPS_AR -> if (myPlayer.inSafeArena) "GPS آمن" else "خارج الحدود"
+                                    }
+                                )
+                                if (poseFrame.analyzerActive) append(" • Pose")
+                                if (depthStatus.supported) append(" • Depth")
+                            }
+                        },
+                        color = if (
+                            (useArCoreOwner && arSnapshot.trackingHealth == ArTrackingHealth.TRACKING) ||
+                            (!useArCoreOwner && (entryMode != ArenaEntryMode.GPS_AR || myPlayer.inSafeArena))
+                        ) HealthGreen else DangerRed,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -765,8 +1079,7 @@ fun ArBattleScreen(
                 bravoScore = room.teamBravoScore,
                 remainingSeconds = secondsLeft.toLong(),
                 currentRound = room.currentRound,
-                totalRounds = room.totalRounds,
-                globalStats = globalStats
+                totalRounds = room.totalRounds
             )
             if (entryMode == ArenaEntryMode.GPS_AR && !myPlayer.inSafeArena) {
                 Surface(color = DangerRed.copy(alpha = 0.92f), shape = RoundedCornerShape(8.dp)) {
@@ -782,7 +1095,7 @@ fun ArBattleScreen(
             }
         }
 
-        // 11. TOP-RIGHT: Gold-Bordered Weapon + Ammo Card with Circular Yellow Reload Button
+        // 11. TOP-RIGHT: Gold-Bordered 2-Weapon Switch Card + Yellow Reload Button
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -797,7 +1110,7 @@ fun ArBattleScreen(
                 reserveAmmo = currentReserve,
                 reloading = reloading,
                 activeSlot = activeSlot,
-                onSwitchSlot = { onSwitchSlot(if (activeSlot == 1L) 2L else 1L) },
+                onSwitchSlot = { targetSlot -> onSwitchSlot(targetSlot) },
                 onReload = {
                     if (!reloading && !boltCycling && currentReserve > 0L && currentMag < activeWeapon.magSize) {
                         reloading = true
@@ -826,102 +1139,96 @@ fun ArBattleScreen(
             }
         }
 
-        // 12. RIGHT SIDE: Scope/Aim Button (mid-upper right) ABOVE Large Round FIRE Button (bottom-right)
-        Column(
+        // 12. LEFT THUMB: Large Round AIM Button (matching reference images 2 & 3!)
+        val aimBtnSize = (74f * settings.buttonScale).coerceIn(64f, 88f).dp
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .safeDrawingPadding()
+                .padding(start = 18.dp, top = 36.dp)
+                .size(aimBtnSize)
+                .clip(CircleShape)
+                .background(if (scopeOpen) TacticalGold.copy(alpha = 0.32f) else Color(0xCC101419))
+                .border(2.5.dp, if (scopeOpen) TacticalGold else PureWhite.copy(alpha = 0.88f), CircleShape)
+                .clickable(enabled = !isFrozen && myPlayer.alive) { scopeOpen = !scopeOpen }
+                .testTag("hud_aim_button")
+                .semantics { contentDescription = "تصويب AIM" },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = null,
+                    tint = if (scopeOpen) TacticalGold else PureWhite,
+                    modifier = Modifier.size(30.dp)
+                )
+                Text(
+                    text = "AIM",
+                    color = if (scopeOpen) TacticalGold else PureWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        }
+
+        // 13. RIGHT THUMB: Large Round Gold-Bordered FIRE Button (Full-Auto hold for rifle, Semi-Auto tap for pistol!)
+        val fireSize = (90f * settings.buttonScale).coerceIn(76f, 108f).dp
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .safeDrawingPadding()
-                .padding(end = 18.dp, bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Round Scope/Aim button matching reference screenshot
-            Surface(
-                color = if (scopeOpen) TacticalGold.copy(alpha = 0.35f) else Color(0xCC101419),
-                shape = CircleShape,
-                border = BorderStroke(2.dp, if (scopeOpen) TacticalGold else PureWhite.copy(alpha = 0.85f)),
-                modifier = Modifier
-                    .size(62.dp)
-                    .clickable(enabled = !isFrozen && myPlayer.alive) { scopeOpen = !scopeOpen }
-                    .testTag("hud_scope_button")
-                    .semantics { contentDescription = "منظار التصويب" }
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MyLocation,
-                        contentDescription = null,
-                        tint = if (scopeOpen) TacticalGold else PureWhite,
-                        modifier = Modifier.size(26.dp)
+                .padding(end = 20.dp, bottom = 24.dp)
+                .size(fireSize)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        if (fireHeld) listOf(Color(0x99F59E0B), Color(0xDD1A1105))
+                        else listOf(Color(0x45D4AF37), Color(0xDD0A0D0F))
                     )
-                    Text(
-                        text = if (activeWeapon.isSniper) "x${activeWeapon.scopeZoom.toInt()}" else "تصويب",
-                        color = if (scopeOpen) TacticalGold else PureWhite,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-            }
-
-            // Large Round Gold-Bordered FIRE Button with white bullet icon (press & hold for auto!)
-            val fireSize = (88f * settings.buttonScale).coerceIn(76f, 108f).dp
-            Box(
-                modifier = Modifier
-                    .size(fireSize)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            if (fireHeld) listOf(Color(0x99F59E0B), Color(0xDD1A1105))
-                            else listOf(Color(0x55D4AF37), Color(0xDD0A0D0F))
-                        )
-                    )
-                    .border(
-                        width = if (fireHeld) 4.dp else 3.dp,
-                        brush = Brush.sweepGradient(listOf(TacticalGold, Color(0xFFFFB300), Color(0xFFFFE57F), TacticalGold)),
-                        shape = CircleShape
-                    )
-                    .pointerInput(activeWeapon.id, isFrozen, myPlayer.alive) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            if (!isFrozen && myPlayer.alive) {
-                                fireHeld = true
-                                executeSingleShot()
-                            }
-                            waitForUpOrCancellation()
-                            fireHeld = false
+                )
+                .border(
+                    width = if (fireHeld) 4.dp else 3.dp,
+                    brush = Brush.sweepGradient(listOf(TacticalGold, Color(0xFFFFB300), Color(0xFFFFE57F), TacticalGold)),
+                    shape = CircleShape
+                )
+                .pointerInput(activeWeapon.id, isFrozen, myPlayer.alive) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        if (!isFrozen && myPlayer.alive) {
+                            fireHeld = true
+                            executeSingleShot()
                         }
+                        waitForUpOrCancellation()
+                        fireHeld = false
                     }
-                    .testTag("hud_fire_button")
-                    .semantics { contentDescription = "إطلاق النار" },
-                contentAlignment = Alignment.Center
-            ) {
-                if (reloading) {
-                    Text("تلقيم..", color = TacticalGold, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                } else {
-                    // Tilted white tactical bullet silhouette matching reference FIRE button
-                    Canvas(modifier = Modifier.size(44.dp)) {
-                        rotate(degrees = -42f) {
-                            val w = size.width
-                            val h = size.height
-                            val bullet = Path().apply {
-                                moveTo(w * 0.5f, h * 0.06f)
-                                quadraticTo(w * 0.72f, h * 0.25f, w * 0.70f, h * 0.44f)
-                                lineTo(w * 0.70f, h * 0.88f)
-                                lineTo(w * 0.30f, h * 0.88f)
-                                lineTo(w * 0.30f, h * 0.44f)
-                                quadraticTo(w * 0.28f, h * 0.25f, w * 0.5f, h * 0.06f)
-                                close()
-                            }
-                            drawPath(bullet, color = PureWhite)
-                            drawLine(
-                                color = Color(0xFF1F2933),
-                                start = Offset(w * 0.30f, h * 0.76f),
-                                end = Offset(w * 0.70f, h * 0.76f),
-                                strokeWidth = 3.5f
-                            )
+                }
+                .testTag("hud_fire_button")
+                .semantics { contentDescription = "إطلاق النار FIRE" },
+            contentAlignment = Alignment.Center
+        ) {
+            if (reloading) {
+                Text("تلقيم..", color = TacticalGold, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            } else {
+                Canvas(modifier = Modifier.size(44.dp)) {
+                    rotate(degrees = -42f) {
+                        val w = size.width
+                        val h = size.height
+                        val bullet = Path().apply {
+                            moveTo(w * 0.5f, h * 0.06f)
+                            quadraticTo(w * 0.72f, h * 0.25f, w * 0.70f, h * 0.44f)
+                            lineTo(w * 0.70f, h * 0.88f)
+                            lineTo(w * 0.30f, h * 0.88f)
+                            lineTo(w * 0.30f, h * 0.44f)
+                            quadraticTo(w * 0.28f, h * 0.25f, w * 0.5f, h * 0.06f)
+                            close()
                         }
+                        drawPath(bullet, color = PureWhite)
+                        drawLine(
+                            color = Color(0xFF1F2933),
+                            start = Offset(w * 0.30f, h * 0.76f),
+                            end = Offset(w * 0.70f, h * 0.76f),
+                            strokeWidth = 3.5f
+                        )
                     }
                 }
             }
@@ -1136,7 +1443,10 @@ fun ArBattleScreen(
 }
 
 @Composable
-private fun LiveCameraPreview(modifier: Modifier = Modifier) {
+private fun LiveCameraPreview(
+    onPoseFrame: (PoseDetectionFrame) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val previewView = remember {
@@ -1148,10 +1458,17 @@ private fun LiveCameraPreview(modifier: Modifier = Modifier) {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
+    val latestCallback by rememberUpdatedState(onPoseFrame)
     val providerRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val poseAnalyzer = remember {
+        PoseDetectionAnalyzer(minFrameIntervalMs = 80L) { frame ->
+            latestCallback(frame)
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
-        val executor = ContextCompat.getMainExecutor(context)
+        val mainExecutor = ContextCompat.getMainExecutor(context)
         var disposed = false
         future.addListener({
             if (disposed) return@addListener
@@ -1161,11 +1478,20 @@ private fun LiveCameraPreview(modifier: Modifier = Modifier) {
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                val imageAnalysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { it.setAnalyzer(analysisExecutor, poseAnalyzer) }
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                cameraProvider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    imageAnalysis
+                )
             } catch (_: Exception) {
             }
-        }, executor)
+        }, mainExecutor)
         onDispose {
             disposed = true
             try {
@@ -1173,29 +1499,37 @@ private fun LiveCameraPreview(modifier: Modifier = Modifier) {
                 providerRef.value = null
             } catch (_: Exception) {
             }
+            poseAnalyzer.close()
+            analysisExecutor.shutdown()
         }
     }
     AndroidView(factory = { previewView }, modifier = modifier)
 }
 
 @Composable
-private fun AimReticle(sizeScale: Float, targeted: Boolean, hitActive: Boolean) {
-    val s = (28f * sizeScale).dp
+private fun AimReticle(
+    sizeScale: Float,
+    targeted: Boolean,
+    hitActive: Boolean,
+    aimFocused: Boolean
+) {
+    val baseDp = if (aimFocused) 24f else 30f
+    val s = (baseDp * sizeScale).dp
     Canvas(modifier = Modifier.size(s)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val gap = size.minDimension * 0.22f
-        val arm = size.minDimension * 0.45f
+        val gap = size.minDimension * if (aimFocused) 0.16f else 0.22f
+        val arm = size.minDimension * if (aimFocused) 0.36f else 0.44f
         val col = when {
             hitActive -> DangerRed
-            targeted -> Color(0xFFFF4D4D)
-            else -> PureWhite
+            targeted -> Color(0xFF39FF5A)
+            else -> Color(0xFF28E836)
         }
         drawCircle(col, radius = 2.6f, center = Offset(cx, cy))
-        drawLine(col, Offset(cx - arm, cy), Offset(cx - gap, cy), strokeWidth = 2.6f, cap = StrokeCap.Round)
-        drawLine(col, Offset(cx + gap, cy), Offset(cx + arm, cy), strokeWidth = 2.6f, cap = StrokeCap.Round)
-        drawLine(col, Offset(cx, cy - arm), Offset(cx, cy - gap), strokeWidth = 2.6f, cap = StrokeCap.Round)
-        drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + arm), strokeWidth = 2.6f, cap = StrokeCap.Round)
+        drawLine(col, Offset(cx - arm, cy), Offset(cx - gap, cy), strokeWidth = 2.4f, cap = StrokeCap.Round)
+        drawLine(col, Offset(cx + gap, cy), Offset(cx + arm, cy), strokeWidth = 2.4f, cap = StrokeCap.Round)
+        drawLine(col, Offset(cx, cy - arm), Offset(cx, cy - gap), strokeWidth = 2.4f, cap = StrokeCap.Round)
+        drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + arm), strokeWidth = 2.4f, cap = StrokeCap.Round)
     }
 }
 

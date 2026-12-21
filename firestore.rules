@@ -130,7 +130,7 @@ service cloud.firestore {
              data.currentRound is int && data.currentRound >= 1 && data.currentRound <= 5 &&
              (!('roundEndsAtMillis' in data) || data.roundEndsAtMillis is int) &&
              data.status in ['LOBBY', 'CALIBRATING', 'COUNTDOWN_PAUSE', 'PAUSED', 'EMERGENCY_STOP', 'ACTIVE', 'ROUND_END', 'FINISHED'] &&
-             (!('entryMode' in data) || data.entryMode in ['GPS_AR', 'CAMERA_SCAN']) &&
+             (!('entryMode' in data) || data.entryMode in ['SHARED_AR', 'GPS_AR', 'CAMERA_SCAN']) &&
              (!('arenaLat' in data) || data.arenaLat is number) &&
              (!('arenaLng' in data) || data.arenaLng is number) &&
              (!('arenaRadiusMeters' in data) || (data.arenaRadiusMeters is number && data.arenaRadiusMeters >= 5 && data.arenaRadiusMeters <= 500)) &&
@@ -139,6 +139,13 @@ service cloud.firestore {
              (!('scannedPlayerCount' in data) || (data.scannedPlayerCount is int && data.scannedPlayerCount >= 0 && data.scannedPlayerCount <= 12)) &&
              (!('arenaAnchorCode' in data) || (data.arenaAnchorCode is string && data.arenaAnchorCode.size() <= 64)) &&
              (!('arenaCalibrated' in data) || data.arenaCalibrated is bool) &&
+             (!('cloudAnchorId' in data) || (data.cloudAnchorId is string && data.cloudAnchorId.size() <= 128)) &&
+             (!('cloudAnchorState' in data) || data.cloudAnchorState in ['IDLE', 'HOSTING', 'HOSTED', 'RESOLVING', 'RESOLVED', 'FAILED']) &&
+             (!('calibrationMethod' in data) || data.calibrationMethod in ['NONE', 'CLOUD_ANCHOR', 'APRILTAG_OPENCV', 'FALLBACK_CAMERA_ONLY']) &&
+             (!('aprilTagId' in data) || (data.aprilTagId is int && data.aprilTagId >= 0 && data.aprilTagId <= 586)) &&
+             (!('aprilTagSizeMeters' in data) || (data.aprilTagSizeMeters is number && data.aprilTagSizeMeters >= 0.05 && data.aprilTagSizeMeters <= 1.5)) &&
+             (!('depthSupported' in data) || data.depthSupported is bool) &&
+             (!('sharedOriginReady' in data) || data.sharedOriginReady is bool) &&
              (!('teamAlphaScore' in data) || (data.teamAlphaScore is int && data.teamAlphaScore >= 0)) &&
              (!('teamBravoScore' in data) || (data.teamBravoScore is int && data.teamBravoScore >= 0)) &&
              (!('winnerLabel' in data) || (data.winnerLabel is string && data.winnerLabel.size() <= 60)) &&
@@ -160,8 +167,8 @@ service cloud.firestore {
              data.team in ['ALPHA', 'BRAVO', 'SOLO'] &&
              (!('ready' in data) || data.ready is bool) &&
              (!('connected' in data) || data.connected is bool) &&
-             data.hp is int && data.hp >= 0 && data.hp <= 200 &&
-             data.maxHp is int && data.maxHp == 200 &&
+             data.hp is int && data.hp >= 0 && data.hp <= 1000 &&
+             data.maxHp is int && data.maxHp == 1000 &&
              data.alive is bool &&
              (!('primaryWeaponId' in data) || (data.primaryWeaponId is string && data.primaryWeaponId.size() <= 64)) &&
              (!('secondaryWeaponId' in data) || (data.secondaryWeaponId is string && data.secondaryWeaponId.size() <= 64)) &&
@@ -179,17 +186,30 @@ service cloud.firestore {
              (!('gpsAccuracyMeters' in data) || (data.gpsAccuracyMeters is number && data.gpsAccuracyMeters >= 0)) &&
              (!('relX' in data) || data.relX is number) &&
              (!('relZ' in data) || data.relZ is number) &&
+             (!('sharedX' in data) || data.sharedX is number) &&
+             (!('sharedY' in data) || data.sharedY is number) &&
+             (!('sharedZ' in data) || data.sharedZ is number) &&
+             (!('sharedQx' in data) || data.sharedQx is number) &&
+             (!('sharedQy' in data) || data.sharedQy is number) &&
+             (!('sharedQz' in data) || data.sharedQz is number) &&
+             (!('sharedQw' in data) || data.sharedQw is number) &&
+             (!('trackingState' in data) || (data.trackingState is string && data.trackingState.size() <= 24)) &&
+             (!('trackingConfidence' in data) || (data.trackingConfidence is number && data.trackingConfidence >= 0 && data.trackingConfidence <= 1)) &&
+             (!('depthOccluded' in data) || data.depthOccluded is bool) &&
              (!('headingDeg' in data) || data.headingDeg is number) &&
              (!('arStatus' in data) || (data.arStatus is string && data.arStatus.size() <= 40)) &&
              (!('appStatus' in data) || (data.appStatus is string && data.appStatus.size() <= 40)) &&
              (!('eliminations' in data) || (data.eliminations is int && data.eliminations >= 0)) &&
              (!('damageDealt' in data) || (data.damageDealt is int && data.damageDealt >= 0)) &&
+             (!('comboCount' in data) || (data.comboCount is int && data.comboCount >= 0)) &&
+             (!('comboPoints' in data) || (data.comboPoints is int && data.comboPoints >= 0)) &&
              (!('voiceMuted' in data) || data.voiceMuted is bool) &&
              (!('speaking' in data) || data.speaking is bool) &&
-             (!('lastHitDamage' in data) || (data.lastHitDamage is int && data.lastHitDamage >= 0 && data.lastHitDamage <= 260)) &&
-             (!('lastHitZone' in data) || data.lastHitZone in ['', 'NONE', 'BODY', 'HEAD']) &&
+             (!('lastHitDamage' in data) || (data.lastHitDamage is int && data.lastHitDamage >= 0 && data.lastHitDamage <= 300)) &&
+             (!('lastHitZone' in data) || data.lastHitZone in ['', 'NONE', 'LIMBS', 'TORSO', 'UPPER_BODY', 'BODY', 'HEAD']) &&
              (!('lastHitByUid' in data) || (data.lastHitByUid is string && data.lastHitByUid.size() <= 128)) &&
              (!('lastHitShotId' in data) || (data.lastHitShotId is string && data.lastHitShotId.size() <= 64)) &&
+             (!('lastHitFromAzimuthDeg' in data) || data.lastHitFromAzimuthDeg is number) &&
              (!('lastHitAtMillis' in data) || data.lastHitAtMillis is int) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -201,10 +221,10 @@ service cloud.firestore {
              data.targetUid is string && data.targetUid.size() <= 128 &&
              data.shooterUid != data.targetUid &&
              data.weaponId is string && data.weaponId.size() <= 64 &&
-             data.hitZone in ['BODY', 'HEAD'] &&
-             data.damage is int && data.damage >= 1 && data.damage <= 260 &&
-             data.hpBefore is int && data.hpBefore >= 1 && data.hpBefore <= 200 &&
-             data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 200 &&
+             data.hitZone in ['LIMBS', 'TORSO', 'UPPER_BODY', 'BODY', 'HEAD'] &&
+             data.damage is int && data.damage >= 1 && data.damage <= 300 &&
+             data.hpBefore is int && data.hpBefore >= 1 && data.hpBefore <= 1000 &&
+             data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 1000 &&
              data.hpAfter <= data.hpBefore &&
              data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 5 &&
              isValidTimestamp(data.createdAt);
@@ -217,8 +237,8 @@ service cloud.firestore {
              (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 40)) &&
              (!('weaponId' in data) || (data.weaponId is string && data.weaponId.size() <= 64)) &&
              (!('hitZone' in data) || (data.hitZone is string && data.hitZone.size() <= 16)) &&
-             (!('hpBefore' in data) || (data.hpBefore is int && data.hpBefore >= 0 && data.hpBefore <= 200)) &&
-             (!('hpAfter' in data) || (data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 200)) &&
+             (!('hpBefore' in data) || (data.hpBefore is int && data.hpBefore >= 0 && data.hpBefore <= 1000)) &&
+             (!('hpAfter' in data) || (data.hpAfter is int && data.hpAfter >= 0 && data.hpAfter <= 1000)) &&
              (!('shotId' in data) || (data.shotId is string && data.shotId.size() <= 64)) &&
              data.type is string && data.type.size() >= 1 && data.type.size() <= 40 &&
              (!('value' in data) || data.value is int) &&
@@ -396,7 +416,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        incoming().status == 'LOBBY' &&
                        incoming().keys().hasAll(['roomCode', 'name', 'hostUid', 'mode', 'formation', 'maxPlayers', 'roundDurationMinutes', 'totalRounds', 'currentRound', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomCode', 'name', 'hostUid', 'mode', 'formation', 'maxPlayers', 'roundDurationMinutes', 'totalRounds', 'currentRound', 'roundEndsAtMillis', 'status', 'entryMode', 'arenaLat', 'arenaLng', 'arenaRadiusMeters', 'arenaWidthMeters', 'arenaDepthMeters', 'scannedPlayerCount', 'arenaAnchorCode', 'arenaCalibrated', 'teamAlphaScore', 'teamBravoScore', 'winnerLabel', 'pauseRequestedBy', 'pauseRequestedByName', 'pauseCountdownEndsAtMillis', 'pauseCooldownEndsAtMillis', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomCode', 'name', 'hostUid', 'mode', 'formation', 'maxPlayers', 'roundDurationMinutes', 'totalRounds', 'currentRound', 'roundEndsAtMillis', 'status', 'entryMode', 'arenaLat', 'arenaLng', 'arenaRadiusMeters', 'arenaWidthMeters', 'arenaDepthMeters', 'scannedPlayerCount', 'arenaAnchorCode', 'arenaCalibrated', 'cloudAnchorId', 'cloudAnchorState', 'calibrationMethod', 'aprilTagId', 'aprilTagSizeMeters', 'depthSupported', 'sharedOriginReady', 'teamAlphaScore', 'teamBravoScore', 'winnerLabel', 'pauseRequestedBy', 'pauseRequestedByName', 'pauseCountdownEndsAtMillis', 'pauseCooldownEndsAtMillis', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidRoom(incoming());
       allow update: if isSignedIn() &&
                        isValidId(roomId) &&
@@ -410,7 +430,7 @@ service cloud.firestore {
                          (incoming().arenaCalibrated == true && incoming().memberUids.size() >= 2)) &&
                        (
                          (existing().hostUid == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mode', 'formation', 'maxPlayers', 'roundDurationMinutes', 'totalRounds', 'currentRound', 'roundEndsAtMillis', 'status', 'entryMode', 'arenaLat', 'arenaLng', 'arenaRadiusMeters', 'arenaWidthMeters', 'arenaDepthMeters', 'scannedPlayerCount', 'arenaAnchorCode', 'arenaCalibrated', 'teamAlphaScore', 'teamBravoScore', 'winnerLabel', 'pauseRequestedBy', 'pauseRequestedByName', 'pauseCountdownEndsAtMillis', 'pauseCooldownEndsAtMillis', 'memberUids', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mode', 'formation', 'maxPlayers', 'roundDurationMinutes', 'totalRounds', 'currentRound', 'roundEndsAtMillis', 'status', 'entryMode', 'arenaLat', 'arenaLng', 'arenaRadiusMeters', 'arenaWidthMeters', 'arenaDepthMeters', 'scannedPlayerCount', 'arenaAnchorCode', 'arenaCalibrated', 'cloudAnchorId', 'cloudAnchorState', 'calibrationMethod', 'aprilTagId', 'aprilTagSizeMeters', 'depthSupported', 'sharedOriginReady', 'teamAlphaScore', 'teamBravoScore', 'winnerLabel', 'pauseRequestedBy', 'pauseRequestedByName', 'pauseCountdownEndsAtMillis', 'pauseCooldownEndsAtMillis', 'memberUids', 'updatedAt'])) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
                            incoming().memberUids.size() <= existing().maxPlayers) ||
                          (request.auth.uid in existing().memberUids &&
@@ -429,7 +449,7 @@ service cloud.firestore {
                          incoming().playerUid == request.auth.uid &&
                          isRoomMember(roomId) &&
                          incoming().keys().hasAll(['playerUid', 'roomHostUid', 'username', 'team', 'hp', 'maxHp', 'alive', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['playerUid', 'roomHostUid', 'username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'maxHp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['playerUid', 'roomHostUid', 'username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'maxHp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'sharedX', 'sharedY', 'sharedZ', 'sharedQx', 'sharedQy', 'sharedQz', 'sharedQw', 'trackingState', 'trackingConfidence', 'depthOccluded', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'comboCount', 'comboPoints', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitFromAzimuthDeg', 'lastHitAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidRoomPlayer(incoming());
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -441,14 +461,14 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            (request.auth.uid == playerUid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt'])) ||
-                           // Attacker can ONLY reduce HP (no healing / reviving) & capped single-shot delta <= 260
+                             incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarId', 'team', 'ready', 'connected', 'hp', 'alive', 'primaryWeaponId', 'secondaryWeaponId', 'activeWeaponSlot', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'movementMode', 'crouching', 'inSafeArena', 'distanceFromCenterMeters', 'lat', 'lng', 'gpsAccuracyMeters', 'relX', 'relZ', 'sharedX', 'sharedY', 'sharedZ', 'sharedQx', 'sharedQy', 'sharedQz', 'sharedQw', 'trackingState', 'trackingConfidence', 'depthOccluded', 'headingDeg', 'arStatus', 'appStatus', 'eliminations', 'damageDealt', 'comboCount', 'comboPoints', 'voiceMuted', 'speaking', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitFromAzimuthDeg', 'lastHitAtMillis', 'updatedAt'])) ||
+                           // Attacker can ONLY reduce HP (no healing / reviving) & capped single-shot delta <= 300
                            (request.auth.uid != playerUid &&
                              incoming().hp <= existing().hp &&
-                             (existing().hp - incoming().hp) <= 260 &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'alive', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt'])) ||
+                             (existing().hp - incoming().hp) <= 300 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'alive', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitFromAzimuthDeg', 'lastHitAtMillis', 'updatedAt'])) ||
                            (existing().roomHostUid == request.auth.uid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['team', 'hp', 'alive', 'crouching', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'relX', 'relZ', 'headingDeg', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitAtMillis', 'updatedAt']))
+                             incoming().diff(existing()).affectedKeys().hasOnly(['team', 'hp', 'alive', 'crouching', 'comboCount', 'comboPoints', 'primaryMagAmmo', 'primaryReserveAmmo', 'secondaryMagAmmo', 'secondaryReserveAmmo', 'relX', 'relZ', 'headingDeg', 'lastHitDamage', 'lastHitZone', 'lastHitByUid', 'lastHitShotId', 'lastHitFromAzimuthDeg', 'lastHitAtMillis', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(playerUid) &&
                          (request.auth.uid == playerUid || existing().roomHostUid == request.auth.uid);

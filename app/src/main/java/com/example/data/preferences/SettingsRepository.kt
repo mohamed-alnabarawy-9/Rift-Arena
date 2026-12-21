@@ -38,6 +38,7 @@ class SettingsRepository(private val context: Context) {
         val CACHED_TOTAL_PLAYERS = longPreferencesKey("cached_total_players")
         val CACHED_PLAYER_RANK = longPreferencesKey("cached_player_rank")
         val LAST_GLOBAL_STATS_REFRESH = longPreferencesKey("last_global_stats_refresh")
+        val REDUCE_DAMAGE_EFFECTS = booleanPreferencesKey("reduce_damage_effects")
         val PRIVACY_FG_LOCATION = booleanPreferencesKey("privacy_fg_location")
         val PRIVACY_NO_RECORDING = booleanPreferencesKey("privacy_no_recording")
     }
@@ -60,6 +61,7 @@ class SettingsRepository(private val context: Context) {
         cachedTotalPlayers = prefs[Keys.CACHED_TOTAL_PLAYERS] ?: 0L,
         cachedPlayerRank = prefs[Keys.CACHED_PLAYER_RANK] ?: 0L,
         lastGlobalStatsRefreshMillis = prefs[Keys.LAST_GLOBAL_STATS_REFRESH] ?: 0L,
+        reduceDamageEffects = prefs[Keys.REDUCE_DAMAGE_EFFECTS] ?: false,
         privacyForegroundLocationOnly = prefs[Keys.PRIVACY_FG_LOCATION] ?: true,
         privacyNoVideoRecording = prefs[Keys.PRIVACY_NO_RECORDING] ?: true
     )
@@ -86,6 +88,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CACHED_TOTAL_PLAYERS] = next.cachedTotalPlayers.coerceAtLeast(0L)
             prefs[Keys.CACHED_PLAYER_RANK] = next.cachedPlayerRank.coerceAtLeast(0L)
             prefs[Keys.LAST_GLOBAL_STATS_REFRESH] = next.lastGlobalStatsRefreshMillis.coerceAtLeast(0L)
+            prefs[Keys.REDUCE_DAMAGE_EFFECTS] = next.reduceDamageEffects
             prefs[Keys.PRIVACY_FG_LOCATION] = next.privacyForegroundLocationOnly
             prefs[Keys.PRIVACY_NO_RECORDING] = next.privacyNoVideoRecording
         }

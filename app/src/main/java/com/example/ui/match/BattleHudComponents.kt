@@ -58,10 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.model.GlobalPlayerStats
 import com.example.data.model.MatchEvent
-import com.example.data.model.RoomPlayer
 import com.example.data.model.WeaponSpec
+import com.example.data.model.WeaponsCatalog
+import com.example.game.ComboSnapshot
 import com.example.game.CrosshairEvaluation
 import com.example.game.HitZone
 import com.example.game.ProjectedTarget
@@ -168,8 +168,8 @@ fun TacticalMinimap(
 
 /**
  * Top-center scoreboard banner matching the reference screenshot:
- * Blue Alpha score | dark timer + round text | Red Bravo score
- * plus compact registered players/rank badge underneath.
+ * Blue Alpha score | dark timer + round text | Red Bravo score.
+ * Strictly NO registered-player count, rank, or fake names inside active match screen.
  */
 @Composable
 fun TopScoreboardBanner(
@@ -178,102 +178,71 @@ fun TopScoreboardBanner(
     remainingSeconds: Long,
     currentRound: Long,
     totalRounds: Long,
-    globalStats: GlobalPlayerStats,
     modifier: Modifier = Modifier
 ) {
     val mm = (remainingSeconds / 60).coerceAtLeast(0)
     val ss = (remainingSeconds % 60).coerceAtLeast(0)
     val timerText = String.format(Locale.ROOT, "%02d:%02d", mm, ss)
 
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+            .border(1.5.dp, TacticalGold.copy(alpha = 0.85f), RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                .border(1.5.dp, TacticalGold.copy(alpha = 0.8f), RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                .background(Brush.horizontalGradient(listOf(AlphaBlue.copy(alpha = 0.72f), AlphaBlue)))
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .background(Brush.horizontalGradient(listOf(AlphaBlue.copy(alpha = 0.72f), AlphaBlue)))
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = alphaScore.toString(),
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .background(Color(0xE80A0E12))
-                    .padding(horizontal = 14.dp, vertical = 3.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = timerText,
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "الجولة $currentRound/$totalRounds",
-                    color = TacticalGold,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .background(Brush.horizontalGradient(listOf(BravoRed, BravoRed.copy(alpha = 0.72f))))
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = bravoScore.toString(),
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
+            Text(
+                text = alphaScore.toString(),
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Black
+            )
         }
-
-        if (globalStats.totalRegisteredPlayers > 0L) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xB80A0E12))
-                    .border(1.dp, TacticalGold.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.People,
-                    contentDescription = null,
-                    tint = TacticalGold,
-                    modifier = Modifier.size(12.dp)
-                )
-                Text(
-                    text = "اللاعبين: ${globalStats.totalRegisteredPlayers}" +
-                        if (globalStats.userRank > 0L) " • #${globalStats.userRank}" else "",
-                    color = PureWhite,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+        Column(
+            modifier = Modifier
+                .background(Color(0xEA0A0E12))
+                .padding(horizontal = 16.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = timerText,
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = "الجولة $currentRound/$totalRounds",
+                color = TacticalGold,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .background(Brush.horizontalGradient(listOf(BravoRed, BravoRed.copy(alpha = 0.72f))))
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = bravoScore.toString(),
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Black
+            )
         }
     }
 }
 
 /**
- * Top-right dark metallic gold-bordered weapon & ammo card with mini 3D preview,
- * bold `mag / reserve` counter, and circular yellow Reload button right beside it.
+ * Top-right dark metallic gold-bordered weapon & ammo card showing strictly the 2 match weapons:
+ * - Slot 1: رشاش آلي (30 / 120)
+ * - Slot 2: مسدس عادي (12 / 48)
+ * Includes circular yellow Reload button and crisp tap-to-switch pill strip.
  */
 @Composable
 fun TopRightWeaponAmmoCard(
@@ -282,99 +251,140 @@ fun TopRightWeaponAmmoCard(
     reserveAmmo: Long,
     reloading: Boolean,
     activeSlot: Long,
-    onSwitchSlot: () -> Unit,
+    onSwitchSlot: (Long) -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xE0101419))
-            .border(1.8.dp, TacticalGold, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Circular yellow reload button (48.dp touch target)
-        Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onReload)
-                .testTag("hud_reload_button")
-                .semantics { contentDescription = "إعادة التلقيم" },
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xE0101419))
+                .border(1.8.dp, TacticalGold, RoundedCornerShape(12.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
+            // Circular yellow reload button (48.dp touch target)
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (reloading) TacticalGold.copy(alpha = 0.35f) else Color(0x33D4A23A))
-                    .border(2.dp, TacticalGold, CircleShape),
+                    .clickable(onClick = onReload)
+                    .testTag("hud_reload_button")
+                    .semantics { contentDescription = "إعادة التلقيم" },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "إعادة التلقيم",
-                    tint = Color(0xFFFFE54C),
-                    modifier = Modifier.size(22.dp)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (reloading) TacticalGold.copy(alpha = 0.35f) else Color(0x33D4A23A))
+                        .border(2.dp, TacticalGold, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "إعادة التلقيم",
+                        tint = Color(0xFFFFE54C),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .clickable { onSwitchSlot(if (activeSlot == 1L) 2L else 1L) }
+                    .testTag("hud_weapon_switch_card")
+                    .semantics { contentDescription = "تبديل السلاح الحالي ${weapon.nameAr}" },
+                horizontalAlignment = Alignment.End
+            ) {
+                Weapon3DPreview(
+                    weapon = weapon,
+                    interactive = false,
+                    autoRotate = false,
+                    initialYawDeg = -18f,
+                    initialPitchDeg = 8f,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(34.dp)
                 )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = weapon.nameAr,
+                        color = TacticalGold,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                    Text(
+                        text = "$magAmmo",
+                        color = if (magAmmo == 0L) DangerRed else Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        text = "/ $reserveAmmo",
+                        color = MutedSilver,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .clickable(onClick = onSwitchSlot)
-                .testTag("hud_weapon_switch_card")
-                .semantics { contentDescription = "تبديل السلاح الحالي ${weapon.nameAr}" },
-            horizontalAlignment = Alignment.End
+        // Compact 2-weapon selector strip (strictly رشاش آلي & مسدس عادي)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Weapon3DPreview(
-                weapon = weapon,
-                interactive = false,
-                autoRotate = false,
-                initialYawDeg = -18f,
-                initialPitchDeg = 8f,
-                modifier = Modifier
-                    .width(90.dp)
-                    .height(34.dp)
-            )
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = if (activeSlot == 1L) "1" else "2",
-                    color = TacticalGold,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Black,
+            WeaponsCatalog.matchWeapons.forEachIndexed { idx, wpn ->
+                val slotNum = (idx + 1).toLong()
+                val selected = activeSlot == slotNum
+                Box(
                     modifier = Modifier
-                        .background(Color(0x33D4A23A), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp)
-                )
-                Text(
-                    text = "$magAmmo",
-                    color = if (magAmmo == 0L) DangerRed else Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Black
-                )
-                Text(
-                    text = "/ $reserveAmmo",
-                    color = MutedSilver,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSwitchSlot(slotNum) }
+                        .testTag("hud_weapon_slot_$slotNum")
+                        .semantics { contentDescription = "اختيار ${wpn.nameAr}" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = wpn.nameAr,
+                        color = if (selected) Color.Black else PureWhite,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) TacticalGold else Color(0xCC101419))
+                            .border(
+                                1.dp,
+                                if (selected) Color(0xFFFFE57F) else TacticalGold.copy(alpha = 0.45f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Target acquisition bracket overlay matching the reference FPS screenshot.
- * Shows red bracket + downward arrow + name + HP bar ONLY when crosshair actually
- * overlaps the opponent's hitbox (green/blue for teammate).
- * Non-targeted players outside crosshair get subtle directional edge arrows without brackets.
+ * Reference-matched enemy target marker:
+ * - NO big red frame/bracket!
+ * - Shows a SMALL crisp GREEN downward GTA-style triangle arrow directly above the matched
+ *   registered enemy's head, plus subtle thin green side ticks aligned at chest level.
+ * - Never draws arrows over bystanders or teammates as enemies.
  */
 @Composable
 fun TargetBracketOverlay(
@@ -383,11 +393,11 @@ fun TargetBracketOverlay(
 ) {
     val density = LocalDensity.current
     Box(modifier = modifier.fillMaxSize()) {
-        // Off-screen subtle directional indicators (no target bracket!)
+        // Off-screen subtle directional indicators
         evaluation.projectedAll.forEach { pt ->
             if (!pt.player.alive || pt.inFront) return@forEach
             val isRight = pt.relAngleDeg > 0f
-            val dotColor = if (pt.isFriendly) HealthGreen else BravoRed
+            val dotColor = if (pt.isFriendly) AlphaBlue else BravoRed
             Box(
                 modifier = Modifier
                     .align(if (isRight) Alignment.CenterEnd else Alignment.CenterStart)
@@ -407,62 +417,48 @@ fun TargetBracketOverlay(
             }
         }
 
-        // Strict target bracket ONLY when crosshair actually overlaps a live player
+        // Strict target marker ONLY when crosshair overlaps a registered live player
         val target = evaluation.targeted ?: return@Box
-        val accent = if (target.isFriendly) AlphaBlue else BravoRed
         val rect = target.bodyRect
         val isHead = evaluation.hitZone == HitZone.HEAD
+        val markerGreen = Color(0xFF28F03A)
+        val arrowColor = when {
+            target.isFriendly -> AlphaBlue
+            isHead -> Color(0xFFFFE54C)
+            else -> markerGreen
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Corner brackets around targeted hitbox
-            val len = 18f
-            val strokeW = if (isHead) 5f else 3.5f
-            val c = if (isHead) Color(0xFFFFD54F) else accent
-            // Top-left
-            drawLine(c, Offset(rect.left, rect.top), Offset(rect.left + len, rect.top), strokeW, StrokeCap.Round)
-            drawLine(c, Offset(rect.left, rect.top), Offset(rect.left, rect.top + len), strokeW, StrokeCap.Round)
-            // Top-right
-            drawLine(c, Offset(rect.right, rect.top), Offset(rect.right - len, rect.top), strokeW, StrokeCap.Round)
-            drawLine(c, Offset(rect.right, rect.top), Offset(rect.right, rect.top + len), strokeW, StrokeCap.Round)
-            // Bottom-left
-            drawLine(c, Offset(rect.left, rect.bottom), Offset(rect.left + len, rect.bottom), strokeW, StrokeCap.Round)
-            drawLine(c, Offset(rect.left, rect.bottom), Offset(rect.left, rect.bottom - len), strokeW, StrokeCap.Round)
-            // Bottom-right
-            drawLine(c, Offset(rect.right, rect.bottom), Offset(rect.right - len, rect.bottom), strokeW, StrokeCap.Round)
-            drawLine(c, Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - len), strokeW, StrokeCap.Round)
-
-            // Crisp red downward triangle arrow directly above target head
-            val arrowTipY = rect.top - 10f
+            // Small crisp GTA-style downward green triangle arrow directly above head
+            val arrowTipY = (rect.top - 10f).coerceAtLeast(38f)
+            val halfW = 14f
+            val triH = 20f
             val arrowPath = Path().apply {
                 moveTo(rect.centerX, arrowTipY)
-                lineTo(rect.centerX - 18f, arrowTipY - 26f)
-                lineTo(rect.centerX + 18f, arrowTipY - 26f)
+                lineTo(rect.centerX - halfW, arrowTipY - triH)
+                lineTo(rect.centerX + halfW, arrowTipY - triH)
                 close()
             }
-            drawPath(arrowPath, color = accent)
-            drawPath(arrowPath, color = Color.Black.copy(alpha = 0.6f), style = Stroke(1.8f))
+            drawPath(arrowPath, color = arrowColor)
+            drawPath(arrowPath, color = Color.Black.copy(alpha = 0.7f), style = Stroke(1.6f))
 
-            // Crisp radial hit-box emphasis ticks when aiming at target
-            val midY = rect.centerY
-            val spread = (rect.width * 0.65f).coerceAtLeast(32f)
-            for (i in 0..7) {
-                val a = i * (Math.PI / 4.0)
-                val inner = spread * 0.85f
-                val outer = spread * 1.05f
-                drawLine(
-                    color = Color.White.copy(alpha = 0.72f),
-                    start = Offset(rect.centerX + (cos(a) * inner).toFloat(), midY + (sin(a) * inner).toFloat()),
-                    end = Offset(rect.centerX + (cos(a) * outer).toFloat(), midY + (sin(a) * outer).toFloat()),
-                    strokeWidth = 2f,
-                    cap = StrokeCap.Round
-                )
+            // Subtle thin green horizontal side ticks (matching reference images 2 & 3)
+            if (!target.isFriendly) {
+                val midY = rect.top + rect.height * 0.40f
+                val tickGap = (rect.width * 0.56f).coerceIn(22f, 88f)
+                val tickLen = 14f
+                drawLine(markerGreen.copy(alpha = 0.9f), Offset(rect.centerX - tickGap - tickLen, midY), Offset(rect.centerX - tickGap, midY), 3.0f, StrokeCap.Round)
+                drawLine(markerGreen.copy(alpha = 0.9f), Offset(rect.centerX + tickGap, midY), Offset(rect.centerX + tickGap + tickLen, midY), 3.0f, StrokeCap.Round)
+                // Ultra-thin low-opacity vertical contour ticks
+                drawLine(markerGreen.copy(alpha = 0.35f), Offset(rect.left, rect.top + 12f), Offset(rect.left, rect.bottom - 12f), 1.2f)
+                drawLine(markerGreen.copy(alpha = 0.35f), Offset(rect.right, rect.top + 12f), Offset(rect.right, rect.bottom - 12f), 1.2f)
             }
         }
 
-        // Player name + HP bar positioned directly above the downward arrow
-        val hpRatio = (target.player.hp.toFloat() / target.player.maxHp.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+        // Compact player name + thin HP bar positioned cleanly above the small green arrow
+        val hpRatio = (target.player.hp.toFloat() / target.player.maxHp.coerceAtLeast(1000L).toFloat()).coerceIn(0f, 1f)
         val xDp = with(density) { (rect.centerX - 58.dp.toPx()).roundToInt() }
-        val yDp = with(density) { (rect.top - 64.dp.toPx()).coerceAtLeast(44f).roundToInt() }
+        val yDp = with(density) { (rect.top - 58.dp.toPx()).coerceAtLeast(44f).roundToInt() }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -471,8 +467,8 @@ fun TargetBracketOverlay(
         ) {
             Text(
                 text = target.player.username + if (isHead) " • رأس" else "",
-                color = if (target.isFriendly) AlphaBlue else Color(0xFFFF4D4D),
-                fontSize = 13.sp,
+                color = if (target.isFriendly) AlphaBlue else markerGreen,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -484,16 +480,16 @@ fun TargetBracketOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
                     .background(Color(0xDD0A0E12))
-                    .border(1.dp, Color.Black, RoundedCornerShape(4.dp))
+                    .border(1.dp, Color.Black, RoundedCornerShape(3.dp))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(hpRatio)
-                        .height(8.dp)
-                        .background(accent)
+                        .height(6.dp)
+                        .background(if (target.isFriendly) AlphaBlue else if (hpRatio > 0.35f) markerGreen else DangerRed)
                 )
             }
         }
@@ -565,15 +561,16 @@ fun SniperScopeOverlay(
 }
 
 /**
- * Center hit marker X + floating damage number + HEADSHOT indicator.
+ * Center hit marker X + real floating damage number + hit zone label + HEADSHOT flash.
  */
 @Composable
 fun HitMarkerOverlay(
     damage: Int,
-    isHeadshot: Boolean,
+    hitZone: HitZone,
     eliminated: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val isHeadshot = hitZone == HitZone.HEAD
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.size(44.dp)) {
             val c = when {
@@ -590,7 +587,7 @@ fun HitMarkerOverlay(
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.offset(y = (-44).dp)
+            modifier = Modifier.offset(y = (-48).dp)
         ) {
             if (isHeadshot) {
                 Text(
@@ -604,13 +601,119 @@ fun HitMarkerOverlay(
                 )
             }
             Text(
-                text = if (eliminated) "إقصاء! -$damage" else "-$damage",
+                text = if (eliminated) "إقصاء! -$damage" else "-$damage • ${hitZone.labelAr}",
                 color = if (eliminated || isHeadshot) DangerRed else Color.White,
-                fontSize = 16.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Black,
                 modifier = Modifier
-                    .background(Color(0x88000000), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Animated Combo counter badge displaying consecutive hit streak (+10 -> +20 -> +30 -> +40).
+ */
+@Composable
+fun ComboBadgeOverlay(
+    combo: ComboSnapshot,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = combo.streak >= 1 && combo.lastPoints > 0,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier
+    ) {
+        val accent = when {
+            combo.streak >= 4 -> Color(0xFFFFD54F)
+            combo.streak >= 2 -> Color(0xFF28F03A)
+            else -> TacticalGold
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xD90A0E12))
+                .border(1.5.dp, accent, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .testTag("hud_combo_badge")
+        ) {
+            Text(
+                text = "COMBO x${combo.streak}",
+                color = PureWhite,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = "+${combo.lastPoints}",
+                color = accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+    }
+}
+
+/**
+ * Transparent red screen-edge incoming damage vignette matching reference image #3.
+ * Scales smoothly with damage intensity and renders a directional hit arc toward shooter.
+ */
+@Composable
+fun IncomingDamageOverlay(
+    intensity: Float,
+    directionAngleDeg: Float,
+    reduceEffects: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (intensity <= 0.01f) return
+    val scaleAlpha = if (reduceEffects) intensity.coerceIn(0f, 1f) * 0.28f else intensity.coerceIn(0f, 1f) * 0.62f
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val edgeThicknessX = w * (0.14f + intensity * 0.12f)
+        val edgeThicknessY = h * (0.14f + intensity * 0.12f)
+        val redEdge = Color(0xFFDC1414).copy(alpha = scaleAlpha)
+
+        // Left & Right translucent red edge gradients
+        drawRect(
+            brush = Brush.horizontalGradient(listOf(redEdge, Color.Transparent), startX = 0f, endX = edgeThicknessX),
+            topLeft = Offset.Zero,
+            size = Size(edgeThicknessX, h)
+        )
+        drawRect(
+            brush = Brush.horizontalGradient(listOf(Color.Transparent, redEdge), startX = w - edgeThicknessX, endX = w),
+            topLeft = Offset(w - edgeThicknessX, 0f),
+            size = Size(edgeThicknessX, h)
+        )
+        // Top & Bottom translucent red edge gradients
+        drawRect(
+            brush = Brush.verticalGradient(listOf(redEdge, Color.Transparent), startY = 0f, endY = edgeThicknessY),
+            topLeft = Offset.Zero,
+            size = Size(w, edgeThicknessY)
+        )
+        drawRect(
+            brush = Brush.verticalGradient(listOf(Color.Transparent, redEdge), startY = h - edgeThicknessY, endY = h),
+            topLeft = Offset(0f, h - edgeThicknessY),
+            size = Size(w, edgeThicknessY)
+        )
+
+        // Crisp directional damage arc around center crosshair pointing toward hit origin
+        if (!reduceEffects) {
+            val arcRadius = minOf(w, h) * 0.20f
+            val arcSize = arcRadius * 2f
+            drawArc(
+                color = Color(0xFFFF3B30).copy(alpha = (intensity * 0.92f).coerceIn(0f, 0.95f)),
+                startAngle = directionAngleDeg - 90f - 28f,
+                sweepAngle = 56f,
+                useCenter = false,
+                topLeft = Offset(w * 0.5f - arcRadius, h * 0.5f - arcRadius),
+                size = Size(arcSize, arcSize),
+                style = Stroke(width = 7f, cap = StrokeCap.Round)
             )
         }
     }

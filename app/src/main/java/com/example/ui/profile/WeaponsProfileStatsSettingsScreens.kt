@@ -118,8 +118,8 @@ fun WeaponsArsenalScreen(
             .safeDrawingPadding()
     ) {
         TacticalTopBar(
-            title = "ترسانة الأسلحة ثلاثية الأبعاد (13 سلاحًا)",
-            subtitle = "4 فئات أسلحة معدنية أصلية بخطوط طاقة • اسحب للمعاينة بزاوية 360°",
+            title = "الأسلحة المعتمدة في المباراة (سلاحان فقط)",
+            subtitle = "المباراة النشطة تعتمد الرشاش الآلي (30/120) والمسدس العادي (12/48) فقط • اسحب 360° للمعاينة",
             onBack = onBack,
             trailing = {
                 TacticalPrimaryButton(
@@ -203,6 +203,8 @@ fun WeaponsArsenalScreen(
                                 Text(weapon.nameAr, style = MaterialTheme.typography.titleMedium, color = PureWhite, maxLines = 1)
                                 Text(weapon.category.shortAr + " • " + weapon.nameEn, fontFamily = ChakraPetchFontFamily, fontSize = 10.sp, color = MutedSilver, maxLines = 1)
                             }
+                            if (weapon.id == WeaponsCatalog.MATCH_PRIMARY_ID) StatusPill("رسمي 1", HealthGreen, dotVisible = false)
+                            if (weapon.id == WeaponsCatalog.MATCH_SECONDARY_ID) StatusPill("رسمي 2", HealthGreen, dotVisible = false)
                             if (isPrimary) StatusPill("أساسي", TacticalGold, dotVisible = false)
                             if (isSecondary) StatusPill("ثانوي", IceBlueGloo, dotVisible = false)
                         }
@@ -603,6 +605,9 @@ fun SettingsScreen(
                     ToggleSetting("الاهتزاز والمؤثرات الحسية", settings.vibrationEnabled) {
                         onUpdate { s -> s.copy(vibrationEnabled = it) }
                     }
+                    ToggleSetting("تقليل الاهتزاز ومؤثرات تلقي الضرر", settings.reduceDamageEffects) {
+                        onUpdate { s -> s.copy(reduceDamageEffects = it) }
+                    }
                     TacticalPrimaryButton(
                         text = "إعادة عرض الدليل التفاعلي (10 خطوات)",
                         icon = Icons.Default.Replay,
@@ -692,7 +697,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = HealthGreen, modifier = Modifier.size(18.dp))
-                        Text("لا يتم تسجيل الفيديو أو الصوت أو تتبع الموقع في الخلفية.", style = MaterialTheme.typography.labelSmall, color = MutedSilver)
+                        Text(
+                            "معالجة اكتشاف الجسم محلية بالكامل داخل الهاتف — لا تُحفظ أو تُرفع أي صور أو فيديو، ولا يتم تتبع الموقع في الخلفية.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedSilver
+                        )
                     }
                 }
             }

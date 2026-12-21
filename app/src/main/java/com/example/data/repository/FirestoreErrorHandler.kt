@@ -156,22 +156,26 @@ object GameRulesMath {
         playerCount: Int,
         allPlayersReady: Boolean,
         allPlayersInSafeArena: Boolean,
-        entryMode: String = "GPS_AR"
+        entryMode: String = "SHARED_AR"
     ): String? {
         if (playerCount < 2) {
             return "لا يمكن بدء المباراة: يلزم وجود لاعبين اثنين على الأقل داخل الغرفة الخاصة."
         }
         if (!arenaCalibrated) {
-            return if (entryMode == "CAMERA_SCAN") {
-                "لا يمكن بدء المباراة: يجب إتمام مسح الساحة بالكاميرا وتأكيد حدودها أولًا."
-            } else {
-                "لا يمكن بدء المباراة: يجب معايرة ساحة اللعب (GPS + رمز QR) أولًا."
+            return when (entryMode) {
+                "SHARED_AR" ->
+                    "لا يمكن بدء المباراة: أكمل معايرة الساحة المشتركة (Cloud Anchor أو AprilTag) أولًا."
+                "CAMERA_SCAN" ->
+                    "لا يمكن بدء المباراة: يجب إتمام مسح الساحة بالكاميرا وتأكيد حدودها أولًا."
+                else ->
+                    "لا يمكن بدء المباراة: يجب معايرة ساحة اللعب (GPS + رمز QR) أولًا."
             }
         }
         if (!allPlayersReady) {
             return "لا يمكن بدء المباراة: جميع المشاركين يجب أن يؤكدوا الجاهزية."
         }
-        if (entryMode != "CAMERA_SCAN" && !allPlayersInSafeArena) {
+        val requiresGpsGeofence = entryMode == "GPS_AR"
+        if (requiresGpsGeofence && !allPlayersInSafeArena) {
             return "لا يمكن بدء المباراة: يوجد لاعب خارج حدود الساحة الآمنة."
         }
         return null

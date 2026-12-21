@@ -3,8 +3,10 @@ package com.example.data.model
 import androidx.compose.ui.graphics.Color
 
 object WeaponsCatalog {
-    const val MAX_HP = 200
-    const val MAX_TRUSTED_SHOT_DAMAGE = 260
+    const val MAX_HP = 1000
+    const val MAX_TRUSTED_SHOT_DAMAGE = 300
+    const val MATCH_PRIMARY_ID = "m4_vanguard"
+    const val MATCH_SECONDARY_ID = "g18_tactical"
 
     /**
      * 13 original metallic PBR-styled weapons across the final 4 requested categories:
@@ -40,26 +42,26 @@ object WeaponsCatalog {
         ),
         WeaponSpec(
             id = "g18_tactical",
-            nameAr = "تاكتيكال G18",
-            nameEn = "Tactical G18",
-            typeAr = "مسدس قتالي سريع",
+            nameAr = "مسدس عادي",
+            nameEn = "Standard Pistol",
+            typeAr = "مسدس شبه آلي • طلقة واحدة",
             category = WeaponCategory.PISTOL,
             fireMode = FireMode.SEMI_AUTO,
             meshStyle = WeaponMeshStyle.PISTOL_G18,
             sfxProfile = WeaponSfxProfile.PISTOL,
-            damage = 28,
-            headshotMultiplier = 1.85f,
-            fireRateMs = 190L,
-            rangeMeters = 22,
+            damage = 68,
+            headshotMultiplier = 2.0f,
+            fireRateMs = 250L,
+            rangeMeters = 26,
             magSize = 12,
             reserveAmmo = 48,
             reloadTimeMs = 1350L,
-            accuracy = 80,
-            recoilKick = 0.55f,
-            scopeZoom = 1.30f,
+            accuracy = 90,
+            recoilKick = 0.62f,
+            scopeZoom = 1.35f,
             accentColor = Color(0xFF10B981),
-            metalTint = Color(0xFF20262C),
-            descriptionAr = "مسدس خفيف ودقيق بسكة علوية معدنية ومخزن 12 طلقة."
+            metalTint = Color(0xFF22282F),
+            descriptionAr = "مسدس مدمج شبه آلي: طلقة واحدة دقيقة لكل ضغطة مع مضاعف رأس عالٍ."
         ),
         WeaponSpec(
             id = "epistol_ion",
@@ -182,26 +184,26 @@ object WeaponsCatalog {
         // 3. Assault Rifles (بنادق هجومية)
         WeaponSpec(
             id = "m4_vanguard",
-            nameAr = "فانجارد M4",
-            nameEn = "Vanguard M4",
-            typeAr = "بندقية هجومية متوازنة",
+            nameAr = "رشاش آلي",
+            nameEn = "Automatic Rifle",
+            typeAr = "رشاش آلي مستمر",
             category = WeaponCategory.ASSAULT_RIFLE,
             fireMode = FireMode.FULL_AUTO,
             meshStyle = WeaponMeshStyle.AR_M4,
             sfxProfile = WeaponSfxProfile.RIFLE,
-            damage = 29,
+            damage = 46,
             headshotMultiplier = 1.85f,
-            fireRateMs = 145L,
+            fireRateMs = 130L,
             rangeMeters = 38,
             magSize = 30,
             reserveAmmo = 120,
             reloadTimeMs = 1800L,
-            accuracy = 85,
+            accuracy = 84,
             recoilKick = 0.58f,
-            scopeZoom = 1.8f,
+            scopeZoom = 1.75f,
             accentColor = Color(0xFFD4AF37),
-            metalTint = Color(0xFF283138),
-            descriptionAr = "هيكل معدني أسود بلمسات ذهبية وثبات رائع للرش المتواصل."
+            metalTint = Color(0xFF252D34),
+            descriptionAr = "رشاش آلي بهيكل معدني أسود: إطلاق متواصل عند الضغط المطوّل وتوقف فوري عند الرفع."
         ),
         WeaponSpec(
             id = "ak_obsidian",
@@ -346,9 +348,16 @@ object WeaponsCatalog {
     val allWeapons: List<WeaponSpec>
         get() = weapons
 
+    /** Strictly the 2 approved active match weapons: Automatic Rifle (Slot 1) and Standard Pistol (Slot 2). */
+    val matchWeapons: List<WeaponSpec>
+        get() = listOf(byId(MATCH_PRIMARY_ID), byId(MATCH_SECONDARY_ID))
+
+    fun matchWeaponBySlot(slot: Long): WeaponSpec =
+        if (slot == 2L) byId(MATCH_SECONDARY_ID) else byId(MATCH_PRIMARY_ID)
+
     fun byId(id: String): WeaponSpec {
         val resolved = legacyAliases[id] ?: id
-        return weapons.firstOrNull { it.id == resolved } ?: weapons.first { it.id == "m4_vanguard" }
+        return weapons.firstOrNull { it.id == resolved } ?: weapons.first { it.id == MATCH_PRIMARY_ID }
     }
 
     fun byCategory(category: WeaponCategory): List<WeaponSpec> =

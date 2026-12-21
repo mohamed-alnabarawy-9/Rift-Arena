@@ -108,11 +108,11 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       team: "BRAVO",
       ready: true,
       connected: true,
-      hp: 200,
-      maxHp: 200,
+      hp: 1000,
+      maxHp: 1000,
       alive: true,
       primaryWeaponId: "m4_vanguard",
-      secondaryWeaponId: "deagle_apex",
+      secondaryWeaponId: "g18_tactical",
       activeWeaponSlot: 1,
       primaryMagAmmo: 30,
       primaryReserveAmmo: 120,
@@ -126,12 +126,15 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       lng: 31.2357,
       eliminations: 0,
       damageDealt: 0,
+      comboCount: 0,
+      comboPoints: 0,
       voiceMuted: false,
       speaking: false,
       lastHitDamage: 0,
       lastHitZone: "",
       lastHitByUid: "",
       lastHitShotId: "",
+      lastHitFromAzimuthDeg: 0,
       lastHitAtMillis: 0,
       createdAt: now,
       updatedAt: now,
@@ -145,10 +148,10 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
       shooterUid: ALICE_UID,
       targetUid: BOB_UID,
       weaponId: "m4_vanguard",
-      hitZone: "HEAD",
-      damage: 48,
-      hpBefore: 200,
-      hpAfter: 152,
+      hitZone: "UPPER_BODY",
+      damage: 54,
+      hpBefore: 1000,
+      hpAfter: 946,
       roundNumber: 1,
       createdAt: now,
     })
@@ -158,24 +161,40 @@ test("Private rooms block random listing, reject uncalibrated start, enforce ant
     aliceDb.collection("rooms").doc("RA7788").collection("shot_events").doc("sh_1").update({ damage: 10 })
   );
 
-  // Valid hit reduces HP within 260 cap
+  // Valid hit reduces HP within 300 cap
   await assertSucceeds(
     aliceDb.collection("rooms").doc("RA7788").collection("players").doc(BOB_UID).update({
-      hp: 152,
+      hp: 946,
       alive: true,
-      lastHitDamage: 48,
-      lastHitZone: "HEAD",
+      lastHitDamage: 54,
+      lastHitZone: "UPPER_BODY",
       lastHitByUid: ALICE_UID,
       lastHitShotId: "sh_1",
+      lastHitFromAzimuthDeg: 180,
       lastHitAtMillis: Date.now(),
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Exceeding 300 single-shot damage cap must fail
+  await assertFails(
+    aliceDb.collection("rooms").doc("RA7788").collection("players").doc(BOB_UID).update({
+      hp: 600,
+      alive: true,
+      lastHitDamage: 346,
+      lastHitZone: "HEAD",
+      lastHitByUid: ALICE_UID,
+      lastHitShotId: "sh_over",
+      lastHitFromAzimuthDeg: 180,
+      lastHitAtMillis: Date.now(),
+      updatedAt: new Date(Date.now() - 450),
     })
   );
 
   // Anti-heal check: attacker cannot increase target HP
   await assertFails(
     aliceDb.collection("rooms").doc("RA7788").collection("players").doc(BOB_UID).update({
-      hp: 200,
+      hp: 1000,
       alive: true,
       lastHitDamage: 0,
       lastHitZone: "",

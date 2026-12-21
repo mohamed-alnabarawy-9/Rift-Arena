@@ -183,8 +183,8 @@ class BattleRepository(
                     "roundsPlayed" to 0L,
                     "performancePoints" to 0L,
                     "bestScore" to 0L,
-                    "primaryWeaponId" to "m4_vanguard",
-                    "secondaryWeaponId" to "deagle_apex",
+                    "primaryWeaponId" to WeaponsCatalog.MATCH_PRIMARY_ID,
+                    "secondaryWeaponId" to WeaponsCatalog.MATCH_SECONDARY_ID,
                     "movementMode" to movementMode.wireValue,
                     "status" to PlayerPresenceStatus.ONLINE.wireValue,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -533,7 +533,11 @@ class BattleRepository(
         }
         val code = GameRulesMath.generateRoomCode()
         val safeName = roomName.trim().ifBlank { "غرفة ${host.username}" }.take(40)
-        val anchorCode = if (entryMode == ArenaEntryMode.CAMERA_SCAN) "SCAN-$code" else "QR-$code"
+        val anchorCode = when (entryMode) {
+            ArenaEntryMode.SHARED_AR -> "AR-$code"
+            ArenaEntryMode.CAMERA_SCAN -> "SCAN-$code"
+            ArenaEntryMode.GPS_AR -> "QR-$code"
+        }
         val calibrated = entryMode == ArenaEntryMode.GPS_AR && (arenaLat != 0.0 || arenaLng != 0.0)
         val roomRef = db.collection("rooms").document(code)
         Log.d(TAG_REPO, "Creating room $code entryMode=${entryMode.wireValue} calibrated=$calibrated lat=$arenaLat lng=$arenaLng acc=$gpsAccuracyMeters")
@@ -552,14 +556,21 @@ class BattleRepository(
                     "roundEndsAtMillis" to 0L,
                     "status" to RoomStatus.LOBBY.wireValue,
                     "entryMode" to entryMode.wireValue,
-                    "arenaLat" to if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLat,
-                    "arenaLng" to if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLng,
+                    "arenaLat" to if (entryMode == ArenaEntryMode.GPS_AR) arenaLat else 0.0,
+                    "arenaLng" to if (entryMode == ArenaEntryMode.GPS_AR) arenaLng else 0.0,
                     "arenaRadiusMeters" to arenaRadiusMeters.coerceIn(5.0, 500.0),
                     "arenaWidthMeters" to 16.0,
                     "arenaDepthMeters" to 12.0,
                     "scannedPlayerCount" to 0L,
                     "arenaAnchorCode" to anchorCode,
                     "arenaCalibrated" to calibrated,
+                    "cloudAnchorId" to "",
+                    "cloudAnchorState" to "IDLE",
+                    "calibrationMethod" to "NONE",
+                    "aprilTagId" to 0L,
+                    "aprilTagSizeMeters" to 0.16,
+                    "depthSupported" to false,
+                    "sharedOriginReady" to false,
                     "teamAlphaScore" to 0L,
                     "teamBravoScore" to 0L,
                     "winnerLabel" to "",
@@ -594,8 +605,8 @@ class BattleRepository(
                 currentRound = 1L,
                 status = RoomStatus.LOBBY.wireValue,
                 entryMode = entryMode.wireValue,
-                arenaLat = if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLat,
-                arenaLng = if (entryMode == ArenaEntryMode.CAMERA_SCAN) 0.0 else arenaLng,
+                arenaLat = if (entryMode == ArenaEntryMode.GPS_AR) arenaLat else 0.0,
+                arenaLng = if (entryMode == ArenaEntryMode.GPS_AR) arenaLng else 0.0,
                 arenaRadiusMeters = arenaRadiusMeters.coerceIn(5.0, 500.0),
                 arenaAnchorCode = anchorCode,
                 arenaCalibrated = calibrated,
@@ -723,8 +734,8 @@ class BattleRepository(
         inSafeArena: Boolean = true,
         distanceFromCenterMeters: Double = 0.0
     ): Result<Unit> = runSafeWrite("rooms/$roomCode/players") { uid ->
-        val primary = WeaponsCatalog.byId(profile.primaryWeaponId)
-        val secondary = WeaponsCatalog.byId(profile.secondaryWeaponId)
+        val primary = WeaponsCatalog.matchWeaponBySlot(1L)
+        val secondary = WeaponsCatalog.matchWeaponBySlot(2L)
         db.collection("rooms").document(roomCode).collection("players").document(uid)
             .set(
                 mapOf(
@@ -754,17 +765,30 @@ class BattleRepository(
                     "gpsAccuracyMeters" to gpsAccuracyMeters.coerceAtLeast(0.0),
                     "relX" to 0.0,
                     "relZ" to 0.0,
+                    "sharedX" to 0.0,
+                    "sharedY" to 0.0,
+                    "sharedZ" to 0.0,
+                    "sharedQx" to 0.0,
+                    "sharedQy" to 0.0,
+                    "sharedQz" to 0.0,
+                    "sharedQw" to 1.0,
+                    "trackingState" to "INITIALIZING",
+                    "trackingConfidence" to 0.0,
+                    "depthOccluded" to false,
                     "headingDeg" to 0.0,
                     "arStatus" to "UNKNOWN",
                     "appStatus" to PlayerPresenceStatus.IN_ROOM.wireValue,
                     "eliminations" to 0L,
                     "damageDealt" to 0L,
+                    "comboCount" to 0L,
+                    "comboPoints" to 0L,
                     "voiceMuted" to true,
                     "speaking" to false,
                     "lastHitDamage" to 0L,
                     "lastHitZone" to "",
                     "lastHitByUid" to "",
                     "lastHitShotId" to "",
+                    "lastHitFromAzimuthDeg" to 0.0,
                     "lastHitAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -845,10 +869,80 @@ class BattleRepository(
                 mapOf(
                     "entryMode" to entryMode.wireValue,
                     "arenaCalibrated" to false,
+                    "sharedOriginReady" to false,
+                    "calibrationMethod" to "NONE",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
         }
+
+    suspend fun saveSharedArCalibration(
+        roomCode: String,
+        calibrationMethod: String,
+        cloudAnchorId: String = "",
+        cloudAnchorState: String = "IDLE",
+        aprilTagId: Long = 0L,
+        aprilTagSizeMeters: Double = 0.16,
+        depthSupported: Boolean = false,
+        sharedOriginReady: Boolean = true
+    ): Result<Unit> = runSafeWrite("rooms/$roomCode") {
+        val cleanAnchor = cloudAnchorId.trim().take(128)
+        val anchorLabel = when {
+            cleanAnchor.isNotEmpty() -> "CA-${cleanAnchor.take(10)}"
+            calibrationMethod == "APRILTAG_OPENCV" -> "TAG-$aprilTagId-$roomCode"
+            else -> "AR-$roomCode"
+        }
+        db.collection("rooms").document(roomCode).update(
+            mapOf(
+                "entryMode" to ArenaEntryMode.SHARED_AR.wireValue,
+                "calibrationMethod" to calibrationMethod.take(32),
+                "cloudAnchorId" to cleanAnchor,
+                "cloudAnchorState" to cloudAnchorState.take(32),
+                "aprilTagId" to aprilTagId.coerceIn(0L, 586L),
+                "aprilTagSizeMeters" to aprilTagSizeMeters.coerceIn(0.05, 1.5),
+                "depthSupported" to depthSupported,
+                "sharedOriginReady" to sharedOriginReady,
+                "arenaAnchorCode" to anchorLabel.take(64),
+                "arenaCalibrated" to sharedOriginReady,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun updateMySharedPose(
+        roomCode: String,
+        sharedX: Double,
+        sharedY: Double,
+        sharedZ: Double,
+        sharedQx: Double,
+        sharedQy: Double,
+        sharedQz: Double,
+        sharedQw: Double,
+        headingDeg: Double,
+        trackingState: String,
+        trackingConfidence: Double,
+        depthOccluded: Boolean,
+        arStatus: String
+    ): Result<Unit> = runSafeWrite("rooms/$roomCode/players") { uid ->
+        db.collection("rooms").document(roomCode).collection("players").document(uid)
+            .update(
+                mapOf(
+                    "sharedX" to sharedX.coerceIn(-250.0, 250.0),
+                    "sharedY" to sharedY.coerceIn(-50.0, 50.0),
+                    "sharedZ" to sharedZ.coerceIn(-250.0, 250.0),
+                    "sharedQx" to sharedQx.coerceIn(-1.05, 1.05),
+                    "sharedQy" to sharedQy.coerceIn(-1.05, 1.05),
+                    "sharedQz" to sharedQz.coerceIn(-1.05, 1.05),
+                    "sharedQw" to sharedQw.coerceIn(-1.05, 1.05),
+                    "headingDeg" to headingDeg,
+                    "trackingState" to trackingState.take(24),
+                    "trackingConfidence" to trackingConfidence.coerceIn(0.0, 1.0),
+                    "depthOccluded" to depthOccluded,
+                    "arStatus" to arStatus.take(40),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+    }
 
     suspend fun calibrateCameraScanArena(
         roomCode: String,
@@ -972,7 +1066,11 @@ class BattleRepository(
         hitZone: HitZone,
         distanceMeters: Double,
         shotId: String,
-        roundNumber: Long
+        roundNumber: Long,
+        comboStreak: Int = 1,
+        comboBonusPoints: Int = 10,
+        shooterAzimuthDeg: Double = 0.0,
+        trackingSource: String = "SPATIAL"
     ): Result<HitDiagnosticRecord?> {
         if (hitZone == HitZone.NONE || shotId.isBlank()) return Result.success(null)
         return try {
@@ -985,8 +1083,12 @@ class BattleRepository(
             val attackerRef = roomRef.collection("players").document(uid)
             val eventRef = roomRef.collection("events").document("ev_$shotId")
 
-            val weapon = WeaponsCatalog.byId(weaponId)
-            val dmg = CombatEngine.computeShotDamage(weapon, hitZone, distanceMeters)
+            val weapon = if (weaponId == WeaponsCatalog.MATCH_SECONDARY_ID) {
+                WeaponsCatalog.matchWeaponBySlot(2L)
+            } else {
+                WeaponsCatalog.matchWeaponBySlot(1L)
+            }
+            val dmg = CombatEngine.computeShotDamage(weapon, hitZone, distanceMeters, comboStreak)
                 .coerceIn(0, WeaponsCatalog.MAX_TRUSTED_SHOT_DAMAGE)
             if (dmg <= 0) return Result.success(null)
 
@@ -999,12 +1101,21 @@ class BattleRepository(
                 val attackerSnap = tx.get(attackerRef)
                 if (!targetSnap.exists() || !attackerSnap.exists()) return@runTransaction null
 
+                val attackerTeam = attackerSnap.getString("team") ?: TeamSide.ALPHA.wireValue
+                val targetTeam = targetSnap.getString("team") ?: TeamSide.BRAVO.wireValue
+                if (attackerTeam != TeamSide.SOLO.wireValue && targetTeam == attackerTeam) {
+                    return@runTransaction null
+                }
+
                 val isAlive = targetSnap.getBoolean("alive") ?: false
                 val hpBefore = (targetSnap.getLong("hp") ?: 0L).toInt().coerceAtLeast(0)
                 if (!isAlive || hpBefore <= 0) return@runTransaction null
 
                 val hpAfter = (hpBefore - dmg).coerceAtLeast(0)
                 val eliminated = hpAfter == 0
+
+                // Compute incoming hit direction relative to target facing angle
+                val hitFromAzimuth = ((shooterAzimuthDeg + 180.0) % 360.0 + 360.0) % 360.0
 
                 tx.set(
                     dedupRef,
@@ -1031,6 +1142,7 @@ class BattleRepository(
                         "lastHitZone" to hitZone.wireValue,
                         "lastHitByUid" to uid,
                         "lastHitShotId" to shotId,
+                        "lastHitFromAzimuthDeg" to hitFromAzimuth,
                         "lastHitAtMillis" to now,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1038,11 +1150,14 @@ class BattleRepository(
 
                 val prevDmg = attackerSnap.getLong("damageDealt") ?: 0L
                 val prevElims = attackerSnap.getLong("eliminations") ?: 0L
+                val prevComboPts = attackerSnap.getLong("comboPoints") ?: 0L
                 tx.update(
                     attackerRef,
                     mapOf(
                         "damageDealt" to (prevDmg + dmg.toLong()),
                         "eliminations" to (prevElims + if (eliminated) 1L else 0L),
+                        "comboCount" to comboStreak.toLong().coerceAtLeast(0L),
+                        "comboPoints" to (prevComboPts + comboBonusPoints.toLong().coerceAtLeast(0L)),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1076,9 +1191,12 @@ class BattleRepository(
                     weaponId = weapon.id,
                     hitZone = hitZone,
                     damage = dmg,
+                    comboBonusPoints = comboBonusPoints,
+                    comboStreak = comboStreak,
                     hpBefore = hpBefore,
                     hpAfter = hpAfter,
                     eliminated = eliminated,
+                    trackingSource = trackingSource,
                     timestampMillis = now
                 )
             }.await()
@@ -1086,8 +1204,9 @@ class BattleRepository(
             if (diagnostic != null) {
                 Log.i(
                     "RiftArenaCombat",
-                    "shot=${diagnostic.shotId} shooter=${diagnostic.shooterUid} target=${diagnostic.targetUid} " +
+                    "shot=${diagnostic.shotId} src=${diagnostic.trackingSource} shooter=${diagnostic.shooterUid} target=${diagnostic.targetUid} " +
                         "weapon=${diagnostic.weaponId} zone=${diagnostic.hitZone.wireValue} dmg=${diagnostic.damage} " +
+                        "combo=${diagnostic.comboStreak}(+${diagnostic.comboBonusPoints}) " +
                         "hp=${diagnostic.hpBefore}->${diagnostic.hpAfter} elim=${diagnostic.eliminated}"
                 )
             }
@@ -1114,8 +1233,8 @@ class BattleRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-        val primarySpec = WeaponsCatalog.byId(player.primaryWeaponId)
-        val secondarySpec = WeaponsCatalog.byId(player.secondaryWeaponId)
+        val primarySpec = WeaponsCatalog.matchWeaponBySlot(1L)
+        val secondarySpec = WeaponsCatalog.matchWeaponBySlot(2L)
         val addAmmo = crate.amount
         db.collection("rooms").document(roomCode).collection("players").document(uid)
             .update(
@@ -1204,8 +1323,8 @@ class BattleRepository(
                 )
             ).await()
             allPlayers.forEach { p ->
-                val pSpec = WeaponsCatalog.byId(p.primaryWeaponId)
-                val sSpec = WeaponsCatalog.byId(p.secondaryWeaponId)
+                val pSpec = WeaponsCatalog.matchWeaponBySlot(1L)
+                val sSpec = WeaponsCatalog.matchWeaponBySlot(2L)
                 db.collection("rooms").document(room.roomCode).collection("players").document(p.playerUid)
                     .update(
                         mapOf(

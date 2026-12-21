@@ -173,21 +173,31 @@ object WeaponMeshBuilder {
 
         when (weapon.meshStyle) {
             WeaponMeshStyle.AR_M4 -> {
-                addBox(-0.10f, 0.06f, 0f, 0.42f, 0.11f, 0.09f, MaterialKind.GUNMETAL, metal)
-                addBox(0.56f, 0.08f, 0f, 0.30f, 0.075f, 0.075f, MaterialKind.DARK_POLYMER, darkMetal)
-                addBox(1.02f, 0.085f, 0f, 0.24f, 0.032f, 0.032f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(1.26f, 0.085f, 0f, 0.045f, 0.042f, 0.042f, MaterialKind.BRUSHED_STEEL, steel)
-                // Top picatinny rail & compact holo optic
-                addBox(0.18f, 0.185f, 0f, 0.56f, 0.022f, 0.055f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(-0.04f, 0.255f, 0f, 0.13f, 0.055f, 0.065f, MaterialKind.GUNMETAL, darkMetal)
-                addBox(0.08f, 0.255f, 0f, 0.012f, 0.038f, 0.048f, MaterialKind.OPTIC_GLASS, optic)
-                // Stock, grip, mag
-                addBox(-0.68f, 0.06f, 0f, 0.20f, 0.045f, 0.045f, MaterialKind.BRUSHED_STEEL, steel)
-                addBox(-0.92f, 0.01f, 0f, 0.075f, 0.15f, 0.07f, MaterialKind.CARBON_GRIP, grip)
-                addGrip(-0.28f, -0.04f, -0.34f)
-                add(tiltedBarFaces(0.08f, -0.03f, 0.14f, -0.38f, 0.065f, 0f, 0.055f, MaterialKind.DARK_POLYMER, darkMetal))
-                addEnergyStrip(0.50f, 0.09f, 0.22f, 0.082f)
-                muzzle = Vec3(1.32f, 0.085f, 0f)
+                // Detailed M4/AR matte-black upper & lower receiver matching reference silhouette
+                addBox(-0.12f, 0.06f, 0f, 0.36f, 0.112f, 0.092f, MaterialKind.GUNMETAL, metal)
+                addBox(-0.08f, -0.02f, 0f, 0.24f, 0.055f, 0.082f, MaterialKind.DARK_POLYMER, darkMetal)
+                // Slotted M-LOK handguard shroud with top/bottom vents
+                addBox(0.54f, 0.078f, 0f, 0.32f, 0.074f, 0.078f, MaterialKind.DARK_POLYMER, darkMetal)
+                addBox(0.42f, 0.078f, 0f, 0.07f, 0.025f, 0.082f, MaterialKind.GUNMETAL, metal)
+                addBox(0.62f, 0.078f, 0f, 0.07f, 0.025f, 0.082f, MaterialKind.GUNMETAL, metal)
+                // Tapered steel barrel & slotted muzzle brake
+                addBox(1.04f, 0.085f, 0f, 0.24f, 0.030f, 0.030f, MaterialKind.BRUSHED_STEEL, steel)
+                addBox(1.29f, 0.085f, 0f, 0.055f, 0.044f, 0.044f, MaterialKind.GUNMETAL, darkMetal)
+                // Full-length top Picatinny rail + tactical iron rear & front sights
+                addBox(0.20f, 0.178f, 0f, 0.62f, 0.022f, 0.056f, MaterialKind.BRUSHED_STEEL, steel)
+                addBox(-0.34f, 0.235f, 0f, 0.048f, 0.052f, 0.068f, MaterialKind.GUNMETAL, darkMetal) // Rear aperture ring
+                addBox(0.80f, 0.232f, 0f, 0.026f, 0.048f, 0.032f, MaterialKind.BRUSHED_STEEL, steel) // Front sight post
+                // Skeletal buttstock & buffer tube
+                addBox(-0.64f, 0.075f, 0f, 0.18f, 0.042f, 0.044f, MaterialKind.BRUSHED_STEEL, steel)
+                addBox(-0.88f, 0.04f, 0f, 0.14f, 0.125f, 0.068f, MaterialKind.DARK_POLYMER, darkMetal)
+                addBox(-1.02f, 0.01f, 0f, 0.035f, 0.148f, 0.072f, MaterialKind.CARBON_GRIP, grip)
+                // Angled pistol grip, trigger guard, curved PMAG magazine
+                addGrip(-0.28f, -0.04f, -0.36f, -0.15f, 0.066f)
+                addBox(-0.10f, -0.12f, 0f, 0.09f, 0.018f, 0.035f, MaterialKind.DARK_POLYMER, darkMetal)
+                add(tiltedBarFaces(0.08f, -0.04f, 0.16f, -0.40f, 0.068f, 0f, 0.058f, MaterialKind.DARK_POLYMER, darkMetal))
+                addBox(0.11f, -0.22f, 0f, 0.062f, 0.012f, 0.062f, MaterialKind.GUNMETAL, metal)
+                addEnergyStrip(0.54f, 0.115f, 0.24f, 0.082f)
+                muzzle = Vec3(1.36f, 0.085f, 0f)
             }
             WeaponMeshStyle.AR_AK -> {
                 addBox(-0.08f, 0.05f, 0f, 0.44f, 0.115f, 0.092f, MaterialKind.GUNMETAL, metal)
@@ -287,12 +297,25 @@ object WeaponMeshBuilder {
                 muzzle = Vec3(0.70f, 0.15f, 0f)
             }
             WeaponMeshStyle.PISTOL_G18 -> {
-                addBox(0.08f, 0.14f, 0f, 0.42f, 0.11f, 0.092f, MaterialKind.GUNMETAL, metal)
-                addBox(0.08f, 0.01f, 0f, 0.38f, 0.048f, 0.080f, MaterialKind.DARK_POLYMER, darkMetal)
-                addGrip(-0.22f, 0.00f, -0.46f, -0.14f, 0.078f)
-                addBox(-0.36f, -0.52f, 0f, 0.068f, 0.10f, 0.062f, MaterialKind.DARK_POLYMER, darkMetal)
-                addEnergyStrip(0.12f, 0.14f, 0.24f, 0.098f)
-                muzzle = Vec3(0.52f, 0.14f, 0f)
+                // Compact semi-auto black/gunmetal slide with serrations & ergonomic polymer frame
+                addBox(0.08f, 0.155f, 0f, 0.44f, 0.112f, 0.096f, MaterialKind.GUNMETAL, metal)
+                addBox(0.18f, 0.268f, 0f, 0.34f, 0.012f, 0.072f, MaterialKind.BRUSHED_STEEL, steel) // top bevel flat
+                // Slide rear serration ribs
+                addBox(-0.26f, 0.155f, 0f, 0.018f, 0.092f, 0.102f, MaterialKind.BRUSHED_STEEL, steel)
+                addBox(-0.19f, 0.155f, 0f, 0.018f, 0.092f, 0.102f, MaterialKind.BRUSHED_STEEL, steel)
+                // Steel barrel tip slightly protruding
+                addBox(0.53f, 0.14f, 0f, 0.045f, 0.046f, 0.046f, MaterialKind.BRUSHED_STEEL, steel)
+                // Polymer lower frame & trigger guard
+                addBox(0.06f, 0.005f, 0f, 0.40f, 0.052f, 0.084f, MaterialKind.DARK_POLYMER, darkMetal)
+                addBox(0.08f, -0.105f, 0f, 0.11f, 0.020f, 0.048f, MaterialKind.DARK_POLYMER, darkMetal)
+                // Textured ergonomic grip + mag baseplate
+                addGrip(-0.20f, -0.01f, -0.48f, -0.15f, 0.082f)
+                addBox(-0.36f, -0.52f, 0f, 0.080f, 0.042f, 0.076f, MaterialKind.GUNMETAL, darkMetal)
+                // Subtle rear & front sight blocks
+                addBox(-0.30f, 0.285f, 0f, 0.032f, 0.028f, 0.068f, MaterialKind.GUNMETAL, darkMetal)
+                addBox(0.46f, 0.285f, 0f, 0.020f, 0.028f, 0.022f, MaterialKind.BRUSHED_STEEL, steel)
+                addEnergyStrip(0.14f, 0.15f, 0.20f, 0.100f)
+                muzzle = Vec3(0.58f, 0.145f, 0f)
             }
             WeaponMeshStyle.PISTOL_ENERGY -> {
                 addBox(0.10f, 0.14f, 0f, 0.46f, 0.125f, 0.096f, MaterialKind.GUNMETAL, metal)
@@ -602,7 +625,12 @@ fun FirstPersonWeapon3DView(
     modifier: Modifier = Modifier,
     boltCycling: Boolean = false,
     shellProgress: Float = 0f,
-    crouching: Boolean = false
+    crouching: Boolean = false,
+    tiltRollDeg: Float = 0f,
+    tiltPitchDeg: Float = 0f,
+    aimFocused: Boolean = false,
+    switchProgress: Float = 0f,
+    highQuality: Boolean = true
 ) {
     val mesh = remember(weapon.id) { WeaponMeshBuilder.build(weapon) }
     val transition = rememberInfiniteTransition(label = "fp_sway")
@@ -610,7 +638,7 @@ fun FirstPersonWeapon3DView(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            animation = tween(durationMillis = if (aimFocused) 3400 else 2500, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "sway"
@@ -619,13 +647,18 @@ fun FirstPersonWeapon3DView(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val reloadDrop = if (reloading) h * 0.22f else 0f
+        val reloadDrop = if (reloading) h * 0.24f else 0f
+        val switchDrop = switchProgress.coerceIn(0f, 1f) * h * 0.48f
         val crouchDrop = if (crouching) h * 0.04f else 0f
         val boltTilt = if (boltCycling) 14f else 0f
-        val kickBack = recoil * h * 0.11f
+        val kickBack = recoil * h * (if (aimFocused) 0.075f else 0.115f)
+        val deviceSwayX = if (highQuality) (tiltRollDeg.coerceIn(-25f, 25f) * 0.9f) else 0f
+        val deviceSwayY = if (highQuality) (tiltPitchDeg.coerceIn(-20f, 20f) * 0.5f) else 0f
+        val swayAmp = if (aimFocused) 1.4f else 3.6f
         val center = Offset(
-            x = w * 0.50f + sway * 3.5f + recoil * 5f,
-            y = h * 0.54f + kickBack + reloadDrop + crouchDrop + kotlin.math.abs(sway) * 2.5f
+            x = w * 0.50f + sway * swayAmp + deviceSwayX + recoil * (if (aimFocused) 2f else 5f),
+            y = h * (if (aimFocused) 0.49f else 0.54f) + kickBack + reloadDrop + switchDrop + crouchDrop +
+                deviceSwayY + kotlin.math.abs(sway) * (if (aimFocused) 1.0f else 2.6f)
         )
 
         // Two-handed tactical gloved forearms rising from bottom-center (never blocking center target)
@@ -709,10 +742,13 @@ fun FirstPersonWeapon3DView(
         )
 
         // Point weapon forward straight toward center crosshair (-90° yaw slightly tilted for 3D depth)
-        val yawRad = Math.toRadians((-104.0 - recoil * 4.5 + (if (boltCycling) 9.0 else 0.0))).toFloat()
-        val pitchRad = Math.toRadians((12.0 + recoil * 15.0 * weapon.recoilKick + if (reloading) -26.0 else 0.0)).toFloat()
-        val rollRad = Math.toRadians((if (reloading) -22.0 else 0.0) + boltTilt - recoil * 3.5).toFloat()
-        val scale = (3.85f / mesh.boundingRadius).coerceIn(2.6f, 4.35f)
+        val adsYaw = if (aimFocused) -91.5 else -102.0
+        val adsPitch = if (aimFocused) 7.5 else 11.5
+        val yawRad = Math.toRadians((adsYaw - recoil * (if (aimFocused) 2.5 else 4.5) + (if (boltCycling) 9.0 else 0.0))).toFloat()
+        val pitchRad = Math.toRadians((adsPitch + recoil * 15.0 * weapon.recoilKick + if (reloading) -26.0 else 0.0 + switchProgress * -18.0)).toFloat()
+        val rollRad = Math.toRadians((if (reloading) -22.0 else 0.0) + boltTilt - recoil * 3.5 + (tiltRollDeg.coerceIn(-18f, 18f) * 0.25f)).toFloat()
+        val scaleBase = if (aimFocused) 4.15f else 3.85f
+        val scale = (scaleBase / mesh.boundingRadius).coerceIn(2.6f, 4.55f)
 
         val muzzleScreen = drawWeaponMesh3D(
             mesh = mesh,

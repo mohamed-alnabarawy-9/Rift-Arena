@@ -78,6 +78,7 @@ import com.example.ui.match.CreateRoomScreen
 import com.example.ui.match.JoinRoomScreen
 import com.example.ui.match.ModeSelectScreen
 import com.example.ui.match.RoomLobbyScreen
+import com.example.ui.match.SharedArCalibrationScreen
 import com.example.ui.profile.ProfileCustomizationScreen
 import com.example.ui.profile.SettingsScreen
 import com.example.ui.profile.StatsScreen
@@ -177,6 +178,7 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
     val roomPlayers by viewModel.roomPlayers.collectAsStateWithLifecycle()
     val ammoCrates by viewModel.ammoCrates.collectAsStateWithLifecycle()
     val matchEvents by viewModel.matchEvents.collectAsStateWithLifecycle()
+    val comboState by viewModel.comboState.collectAsStateWithLifecycle()
     val globalStats by viewModel.globalStats.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val banner by viewModel.bannerMessage.collectAsStateWithLifecycle()
@@ -432,6 +434,7 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     onCalibrateArena = { lat, lng, rad, anchor ->
                                         viewModel.calibrateArena(lat, lng, rad, anchor)
                                     },
+                                    onOpenSharedArCalibration = { viewModel.openSharedArCalibration() },
                                     onOpenCameraScan = { viewModel.navigate(AppScreen.CAMERA_SCAN) },
                                     onSwitchEntryMode = { mode -> viewModel.switchRoomEntryMode(mode) },
                                     onMissingGpsWarning = {
@@ -440,6 +443,36 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     onOpenFriendsInvite = { viewModel.navigate(AppScreen.FRIENDS) },
                                     onStartMatch = { viewModel.startMatch() },
                                     onLeave = { viewModel.leaveRoom() }
+                                )
+                            }
+                        }
+
+                        AppScreen.SHARED_AR_CALIBRATION -> {
+                            val room = activeRoom
+                            if (room == null) {
+                                if (activeRoomCode != null) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = TacticalGold)
+                                    }
+                                } else {
+                                    LaunchedEffect(Unit) { viewModel.navigate(AppScreen.HOME) }
+                                }
+                            } else {
+                                SharedArCalibrationScreen(
+                                    room = room,
+                                    isHost = room.hostUid == currentUserId,
+                                    onConfirmCalibration = { method, anchorId, anchorState, tagId, depthSup, ready ->
+                                        viewModel.confirmSharedArCalibration(
+                                            calibrationMethod = method,
+                                            cloudAnchorId = anchorId,
+                                            cloudAnchorState = anchorState,
+                                            aprilTagId = tagId,
+                                            depthSupported = depthSup,
+                                            sharedOriginReady = ready,
+                                            returnToLobby = true
+                                        )
+                                    },
+                                    onBack = { viewModel.navigate(AppScreen.ROOM_LOBBY) }
                                 )
                             }
                         }
@@ -493,16 +526,18 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     myPlayer = fallbackPlayer,
                                     ammoCrates = ammoCrates,
                                     matchEvents = matchEvents,
-                                    globalStats = globalStats,
+                                    comboState = comboState,
                                     settings = settings,
                                     arStatus = arStatus,
-                                    onFire = { target, hitZone, dist, shotId, onOut, onHit ->
+                                    onFire = { target, hitZone, dist, shotId, azDeg, trackSrc, onOut, onHit ->
                                         viewModel.fireActiveWeapon(
                                             myPlayer = fallbackPlayer,
                                             targetPlayer = target,
                                             hitZone = hitZone,
                                             distanceMeters = dist,
                                             shotId = shotId,
+                                            shooterAzimuthDeg = azDeg,
+                                            trackingSource = trackSrc,
                                             onOutOfAmmo = onOut,
                                             onHitConfirmed = onHit
                                         )
@@ -515,6 +550,22 @@ private fun AuthenticatedBattleShell(currentUserId: String) {
                                     onMicSpeakingChanged = { speaking -> viewModel.updateMicSpeaking(speaking) },
                                     onSyncSpatialPose = { heading ->
                                         viewModel.syncSpatialPose(heading, arStatus.wireCode)
+                                    },
+                                    onSyncFullSharedPose = { sx, sy, sz, qx, qy, qz, qw, heading, trackState, trackConf, occluded, statusStr ->
+                                        viewModel.syncSharedPoseInArena(
+                                            sharedX = sx,
+                                            sharedY = sy,
+                                            sharedZ = sz,
+                                            sharedQx = qx,
+                                            sharedQy = qy,
+                                            sharedQz = qz,
+                                            sharedQw = qw,
+                                            headingDeg = heading,
+                                            trackingState = trackState,
+                                            trackingConfidence = trackConf,
+                                            depthOccluded = occluded,
+                                            arStatus = statusStr
+                                        )
                                     },
                                     chatMessages = chatMessages,
                                     onSendChatMessage = { text -> viewModel.sendChatMessage(profile, text) },

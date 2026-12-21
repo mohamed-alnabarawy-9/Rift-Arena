@@ -53,7 +53,8 @@ class ArBattleRobolectricTest {
                 cachedPlayerRank = 42L,
                 lastGlobalStatsRefreshMillis = 123456L,
                 movementMode = MovementMode.REAL_MOVEMENT,
-                vibrationEnabled = false
+                vibrationEnabled = false,
+                reduceDamageEffects = true
             )
         }
         val saved = repo.settingsFlow.first()
@@ -67,5 +68,6 @@ class ArBattleRobolectricTest {
         assertEquals(42L, saved.cachedPlayerRank)
         assertEquals(MovementMode.REAL_MOVEMENT, saved.movementMode)
         assertEquals(false, saved.vibrationEnabled)
+        assertTrue(saved.reduceDamageEffects)
     }
 }

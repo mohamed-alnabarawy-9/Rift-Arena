@@ -26,6 +26,7 @@ import com.example.data.repository.BattleRepository
 import com.example.data.repository.GameRulesMath
 import com.example.data.repository.UsernameTakenException
 import com.example.game.CombatEngine
+import com.example.game.ComboSnapshot
 import com.example.game.HitDiagnosticRecord
 import com.example.game.HitZone
 import com.example.game.CombatEngine.ShotDeduplicator
@@ -53,6 +54,7 @@ enum class AppScreen {
     CREATE_ROOM,
     JOIN_ROOM,
     ROOM_LOBBY,
+    SHARED_AR_CALIBRATION,
     CAMERA_SCAN,
     AR_BATTLE,
     WEAPONS,
@@ -124,16 +126,21 @@ class BattleViewModel(
     private val _lastHitDiagnostic = MutableStateFlow<HitDiagnosticRecord?>(null)
     val lastHitDiagnostic: StateFlow<HitDiagnosticRecord?> = _lastHitDiagnostic.asStateFlow()
 
+    private val _comboState = MutableStateFlow(ComboSnapshot())
+    val comboState: StateFlow<ComboSnapshot> = _comboState.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private val _selectedEntryMode = MutableStateFlow(ArenaEntryMode.GPS_AR)
+    private val _selectedEntryMode = MutableStateFlow(ArenaEntryMode.SHARED_AR)
     val selectedEntryMode: StateFlow<ArenaEntryMode> = _selectedEntryMode.asStateFlow()
+    private var lastSharedPoseSyncMs: Long = 0L
 
     private val _sentInvites = MutableStateFlow<List<Invite>>(emptyList())
     val sentInvites: StateFlow<List<Invite>> = _sentInvites.asStateFlow()
 
     private val shotDeduplicator = ShotDeduplicator()
+    private val comboTracker = CombatEngine.ComboTracker()
     private var globalStatsRefreshRequested = false
     private var roomListenersJob: Job? = null
     private var pauseFinalizeJob: Job? = null
@@ -491,10 +498,10 @@ class BattleViewModel(
                 // Populate immediately so UI never bounces back to HOME while listener connects
                 _activeRoom.value = room
                 attachRoom(room.roomCode)
-                _currentScreen.value = if (entryMode == ArenaEntryMode.CAMERA_SCAN) {
-                    AppScreen.CAMERA_SCAN
-                } else {
-                    AppScreen.ROOM_LOBBY
+                _currentScreen.value = when (entryMode) {
+                    ArenaEntryMode.SHARED_AR -> AppScreen.SHARED_AR_CALIBRATION
+                    ArenaEntryMode.CAMERA_SCAN -> AppScreen.CAMERA_SCAN
+                    ArenaEntryMode.GPS_AR -> AppScreen.ROOM_LOBBY
                 }
             }.onFailure {
                 _bannerMessage.value = it.localizedMessage ?: "تعذر إنشاء الغرفة"
@@ -587,7 +594,9 @@ class BattleViewModel(
         _matchEvents.value = emptyList()
         _chatMessages.value = emptyList()
         _lastHitDiagnostic.value = null
+        _comboState.value = ComboSnapshot()
         shotDeduplicator.clear()
+        comboTracker.clear()
         _currentScreen.value = AppScreen.HOME
         updatePresence(PlayerPresenceStatus.ONLINE)
     }
@@ -619,9 +628,91 @@ class BattleViewModel(
                     _bannerMessage.value = "تم التبديل إلى ${mode.labelAr}"
                     if (mode == ArenaEntryMode.CAMERA_SCAN) {
                         _currentScreen.value = AppScreen.CAMERA_SCAN
+                    } else if (mode == ArenaEntryMode.SHARED_AR) {
+                        _currentScreen.value = AppScreen.SHARED_AR_CALIBRATION
                     }
                 }
                 .onFailure { _bannerMessage.value = "تعذر تغيير وضع الدخول" }
+        }
+    }
+
+    fun openSharedArCalibration() {
+        _currentScreen.value = AppScreen.SHARED_AR_CALIBRATION
+    }
+
+    fun confirmSharedArCalibration(
+        calibrationMethod: String,
+        cloudAnchorId: String = "",
+        cloudAnchorState: String = "IDLE",
+        aprilTagId: Long = 0L,
+        aprilTagSizeMeters: Double = 0.16,
+        depthSupported: Boolean = false,
+        sharedOriginReady: Boolean = true,
+        returnToLobby: Boolean = true
+    ) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveSharedArCalibration(
+                roomCode = code,
+                calibrationMethod = calibrationMethod,
+                cloudAnchorId = cloudAnchorId,
+                cloudAnchorState = cloudAnchorState,
+                aprilTagId = aprilTagId,
+                aprilTagSizeMeters = aprilTagSizeMeters,
+                depthSupported = depthSupported,
+                sharedOriginReady = sharedOriginReady
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _bannerMessage.value = if (calibrationMethod == "CLOUD_ANCHOR") {
+                    "تم تثبيت Cloud Anchor المشترك للغرفة بنجاح"
+                } else {
+                    "تم تثبيت المرجع المشترك عبر AprilTag #$aprilTagId بنجاح"
+                }
+                if (returnToLobby) {
+                    _currentScreen.value = AppScreen.ROOM_LOBBY
+                }
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "تعذر حفظ بيانات المعايرة المكانية"
+            }
+        }
+    }
+
+    fun syncSharedPoseInArena(
+        sharedX: Double,
+        sharedY: Double,
+        sharedZ: Double,
+        sharedQx: Double,
+        sharedQy: Double,
+        sharedQz: Double,
+        sharedQw: Double,
+        headingDeg: Double,
+        trackingState: String,
+        trackingConfidence: Double,
+        depthOccluded: Boolean,
+        arStatus: String
+    ) {
+        val room = _activeRoom.value ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastSharedPoseSyncMs < 200L) return
+        lastSharedPoseSyncMs = now
+        viewModelScope.launch {
+            repository.updateMySharedPose(
+                roomCode = room.roomCode,
+                sharedX = sharedX,
+                sharedY = sharedY,
+                sharedZ = sharedZ,
+                sharedQx = sharedQx,
+                sharedQy = sharedQy,
+                sharedQz = sharedQz,
+                sharedQw = sharedQw,
+                headingDeg = headingDeg,
+                trackingState = trackingState,
+                trackingConfidence = trackingConfidence,
+                depthOccluded = depthOccluded,
+                arStatus = arStatus
+            )
         }
     }
 
@@ -678,7 +769,7 @@ class BattleViewModel(
 
     fun syncLocationInArena(lat: Double, lng: Double, gpsAccuracyMeters: Double = 0.0) {
         val room = _activeRoom.value ?: return
-        if (ArenaEntryMode.fromWire(room.entryMode) == ArenaEntryMode.CAMERA_SCAN) return
+        if (ArenaEntryMode.fromWire(room.entryMode) != ArenaEntryMode.GPS_AR) return
         val (inside, dist) = GameRulesMath.isWithinArenaWithAccuracy(
             playerLat = lat,
             playerLng = lng,
@@ -735,17 +826,18 @@ class BattleViewModel(
         hitZone: HitZone,
         distanceMeters: Double,
         shotId: String,
+        shooterAzimuthDeg: Double = 0.0,
+        trackingSource: String = "SPATIAL",
         onOutOfAmmo: () -> Unit,
-        onHitConfirmed: (Int, HitZone, Boolean) -> Unit
+        onHitConfirmed: (Int, HitZone, Boolean, ComboSnapshot) -> Unit
     ) {
         val room = _activeRoom.value ?: return
         if (room.status != RoomStatus.ACTIVE.wireValue || !myPlayer.alive) return
 
-        val slot = if (myPlayer.activeWeaponSlot == 2L) 2 else 1
-        val weaponSpec = if (slot == 1) WeaponsCatalog.byId(myPlayer.primaryWeaponId)
-        else WeaponsCatalog.byId(myPlayer.secondaryWeaponId)
-        val currentMag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
-        val currentReserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
+        val slot = if (myPlayer.activeWeaponSlot == 2L) 2L else 1L
+        val weaponSpec = WeaponsCatalog.matchWeaponBySlot(slot)
+        val currentMag = (if (slot == 1L) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
+        val currentReserve = (if (slot == 1L) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
 
         if (currentMag <= 0) {
             onOutOfAmmo()
@@ -756,31 +848,62 @@ class BattleViewModel(
 
         val shotCost = 1
         val newMag = (currentMag - shotCost).coerceAtLeast(0)
-        val fieldKey = if (slot == 1) "primaryMagAmmo" else "secondaryMagAmmo"
+        val fieldKey = if (slot == 1L) "primaryMagAmmo" else "secondaryMagAmmo"
+        val nowMs = System.currentTimeMillis()
+        val isPotentialHit = targetPlayer != null &&
+            targetPlayer.alive &&
+            targetPlayer.playerUid != myPlayer.playerUid &&
+            (myPlayer.team == TeamSide.SOLO.wireValue || targetPlayer.team != myPlayer.team) &&
+            hitZone != HitZone.NONE
 
         viewModelScope.launch {
+            if (!isPotentialHit) {
+                val hadStreak = _comboState.value.streak > 0
+                comboTracker.recordMiss()
+                _comboState.value = comboTracker.snapshot(nowMs)
+                val missUpdates = if (hadStreak) {
+                    mapOf(fieldKey to newMag.toLong(), "comboCount" to 0L)
+                } else {
+                    mapOf(fieldKey to newMag.toLong())
+                }
+                repository.updateMyCombatState(room.roomCode, missUpdates)
+                return@launch
+            }
+
             repository.updateMyCombatState(room.roomCode, mapOf(fieldKey to newMag.toLong()))
 
-            if (targetPlayer != null &&
-                targetPlayer.alive &&
-                targetPlayer.playerUid != myPlayer.playerUid &&
-                hitZone != HitZone.NONE
-            ) {
-                repository.applyValidatedShot(
-                    roomCode = room.roomCode,
-                    attacker = myPlayer,
-                    target = targetPlayer,
-                    weaponId = weaponSpec.id,
-                    hitZone = hitZone,
-                    distanceMeters = distanceMeters,
-                    shotId = shotId,
-                    roundNumber = room.currentRound
-                ).onSuccess { diagnostic ->
-                    if (diagnostic != null) {
-                        _lastHitDiagnostic.value = diagnostic
-                        onHitConfirmed(diagnostic.damage, diagnostic.hitZone, diagnostic.eliminated)
-                    }
+            val previewCombo = comboTracker.snapshot(nowMs)
+            val expectedStreak = if (previewCombo.lastHitAtMillis > 0L && (nowMs - previewCombo.lastHitAtMillis) <= CombatEngine.COMBO_TIMEOUT_MS) {
+                previewCombo.streak + 1
+            } else 1
+            val expectedBonus = CombatEngine.comboPointsForStreak(expectedStreak)
+
+            repository.applyValidatedShot(
+                roomCode = room.roomCode,
+                attacker = myPlayer,
+                target = targetPlayer,
+                weaponId = weaponSpec.id,
+                hitZone = hitZone,
+                distanceMeters = distanceMeters,
+                shotId = shotId,
+                roundNumber = room.currentRound,
+                comboStreak = expectedStreak,
+                comboBonusPoints = expectedBonus,
+                shooterAzimuthDeg = shooterAzimuthDeg,
+                trackingSource = trackingSource
+            ).onSuccess { diagnostic ->
+                if (diagnostic != null) {
+                    val confirmedCombo = comboTracker.recordHit(shotId, nowMs)
+                    _comboState.value = confirmedCombo
+                    _lastHitDiagnostic.value = diagnostic
+                    onHitConfirmed(diagnostic.damage, diagnostic.hitZone, diagnostic.eliminated, confirmedCombo)
+                } else {
+                    comboTracker.recordMiss()
+                    _comboState.value = comboTracker.snapshot(nowMs)
                 }
+            }.onFailure {
+                comboTracker.recordMiss()
+                _comboState.value = comboTracker.snapshot(nowMs)
             }
         }
         // Prompt player if reserve is also empty after spending last round
@@ -791,14 +914,14 @@ class BattleViewModel(
 
     fun reloadActiveWeapon(myPlayer: RoomPlayer) {
         val room = _activeRoom.value ?: return
-        val slot = if (myPlayer.activeWeaponSlot == 2L) 2 else 1
-        val spec = WeaponsCatalog.byId(if (slot == 1) myPlayer.primaryWeaponId else myPlayer.secondaryWeaponId)
-        val mag = (if (slot == 1) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
-        val reserve = (if (slot == 1) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
+        val slot = if (myPlayer.activeWeaponSlot == 2L) 2L else 1L
+        val spec = WeaponsCatalog.matchWeaponBySlot(slot)
+        val mag = (if (slot == 1L) myPlayer.primaryMagAmmo else myPlayer.secondaryMagAmmo).toInt()
+        val reserve = (if (slot == 1L) myPlayer.primaryReserveAmmo else myPlayer.secondaryReserveAmmo).toInt()
         if (reserve <= 0 || mag >= spec.magSize) return
 
         val (newMag, newReserve) = GameRulesMath.calculateReload(mag, spec.magSize, reserve)
-        val updates = if (slot == 1) {
+        val updates = if (slot == 1L) {
             mapOf("primaryMagAmmo" to newMag.toLong(), "primaryReserveAmmo" to newReserve.toLong())
         } else {
             mapOf("secondaryMagAmmo" to newMag.toLong(), "secondaryReserveAmmo" to newReserve.toLong())
@@ -860,6 +983,8 @@ class BattleViewModel(
 
     fun advanceRoundOrFinish(alphaWon: Boolean, myPlayer: RoomPlayer) {
         val room = _activeRoom.value ?: return
+        comboTracker.clear()
+        _comboState.value = ComboSnapshot()
         viewModelScope.launch {
             repository.finishRoundOrMatch(room, alphaWon, myPlayer, _roomPlayers.value)
         }

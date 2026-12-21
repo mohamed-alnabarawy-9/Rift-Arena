@@ -37,6 +37,12 @@
             android:name="com.google.ar.core"
             android:value="optional" />
 
+        <!-- Optional ARCore Cloud Anchors API key (leave empty when using keyless OAuth + SHA-1 or AprilTag fallback).
+             Configure AR_CORE_API_KEY in AI Studio Secrets / GitHub Secrets or .env; never hardcode keys here. -->
+        <meta-data
+            android:name="com.google.ar.API_KEY"
+            android:value="${AR_CORE_API_KEY}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

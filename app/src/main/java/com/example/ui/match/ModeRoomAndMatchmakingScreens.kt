@@ -412,7 +412,12 @@ fun CreateRoomScreen(
                     }
 
                     TacticalPrimaryButton(
-                        text = if (isBusy) "جاري الإنشاء..." else if (entryMode == ArenaEntryMode.CAMERA_SCAN) "إنشاء الغرفة وفتح المسح" else "إنشاء الغرفة وتوليد الرمز",
+                        text = when {
+                            isBusy -> "جاري الإنشاء..."
+                            entryMode == ArenaEntryMode.SHARED_AR -> "إنشاء الغرفة ومعايرة AR"
+                            entryMode == ArenaEntryMode.CAMERA_SCAN -> "إنشاء الغرفة وفتح المسح"
+                            else -> "إنشاء الغرفة وتوليد الرمز"
+                        },
                         icon = Icons.Default.AddCircle,
                         enabled = !isBusy,
                         onClick = { onCreate(roomName, radiusMeters.toDouble(), entryMode) },
@@ -550,6 +555,7 @@ fun RoomLobbyScreen(
     onToggleReady: (Boolean) -> Unit,
     onAssignTeam: (String, TeamSide) -> Unit,
     onCalibrateArena: (Double, Double, Double, String) -> Unit,
+    onOpenSharedArCalibration: () -> Unit = {},
     onOpenCameraScan: () -> Unit = {},
     onSwitchEntryMode: (ArenaEntryMode) -> Unit = {},
     onMissingGpsWarning: () -> Unit,
@@ -698,7 +704,11 @@ fun RoomLobbyScreen(
                         ) {
                             RequirementRow("لاعبان على الأقل (${players.size}/${room.maxPlayers})", players.size >= 2)
                             RequirementRow(
-                                if (entryMode == ArenaEntryMode.CAMERA_SCAN) "إتمام مسح الساحة بالكاميرا" else "معايرة GPS + QR للساحة",
+                                when (entryMode) {
+                                    ArenaEntryMode.SHARED_AR -> "معايرة نقطة الأصل (Cloud Anchor / AprilTag)"
+                                    ArenaEntryMode.CAMERA_SCAN -> "إتمام مسح الساحة بالكاميرا"
+                                    ArenaEntryMode.GPS_AR -> "معايرة GPS + QR للساحة"
+                                },
                                 room.arenaCalibrated
                             )
                             RequirementRow("جاهزية جميع اللاعبين", players.isNotEmpty() && players.all { it.ready })
@@ -707,37 +717,54 @@ fun RoomLobbyScreen(
                             }
                         }
 
-                        if (entryMode == ArenaEntryMode.CAMERA_SCAN) {
-                            TacticalPrimaryButton(
-                                text = "مسح الساحة بالكاميرا",
-                                icon = Icons.Default.CameraAlt,
-                                containerColor = GunmetalCard,
-                                borderColor = IceBlueGloo,
-                                onClick = onOpenCameraScan,
-                                modifier = Modifier.fillMaxWidth().testTag("lobby_camera_scan_button")
-                            )
-                        } else {
-                            TacticalPrimaryButton(
-                                text = "معايرة الساحة (GPS+QR)",
-                                icon = Icons.Default.GpsFixed,
-                                containerColor = GunmetalCard,
-                                borderColor = IceBlueGloo,
-                                onClick = {
-                                    val lat = if (gpsFix?.hasFix == true) gpsFix.lat else room.arenaLat
-                                    val lng = if (gpsFix?.hasFix == true) gpsFix.lng else room.arenaLng
-                                    if (lat == 0.0 && lng == 0.0) {
-                                        onMissingGpsWarning()
-                                    } else {
-                                        onCalibrateArena(lat, lng, room.arenaRadiusMeters, "QR-${room.roomCode}")
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("lobby_calibrate_button")
-                            )
+                        when (entryMode) {
+                            ArenaEntryMode.SHARED_AR -> {
+                                TacticalPrimaryButton(
+                                    text = if (room.sharedOriginReady) "إعادة معايرة AR المشتركة" else "معايرة AR (Cloud Anchor / AprilTag)",
+                                    icon = Icons.Default.QrCode2,
+                                    containerColor = GunmetalCard,
+                                    borderColor = if (room.sharedOriginReady) HealthGreen else TacticalGold,
+                                    onClick = onOpenSharedArCalibration,
+                                    modifier = Modifier.fillMaxWidth().testTag("lobby_shared_ar_calibrate_button")
+                                )
+                            }
+                            ArenaEntryMode.CAMERA_SCAN -> {
+                                TacticalPrimaryButton(
+                                    text = "مسح الساحة بالكاميرا",
+                                    icon = Icons.Default.CameraAlt,
+                                    containerColor = GunmetalCard,
+                                    borderColor = IceBlueGloo,
+                                    onClick = onOpenCameraScan,
+                                    modifier = Modifier.fillMaxWidth().testTag("lobby_camera_scan_button")
+                                )
+                            }
+                            ArenaEntryMode.GPS_AR -> {
+                                TacticalPrimaryButton(
+                                    text = "معايرة الساحة (GPS+QR)",
+                                    icon = Icons.Default.GpsFixed,
+                                    containerColor = GunmetalCard,
+                                    borderColor = IceBlueGloo,
+                                    onClick = {
+                                        val lat = if (gpsFix?.hasFix == true) gpsFix.lat else room.arenaLat
+                                        val lng = if (gpsFix?.hasFix == true) gpsFix.lng else room.arenaLng
+                                        if (lat == 0.0 && lng == 0.0) {
+                                            onMissingGpsWarning()
+                                        } else {
+                                            onCalibrateArena(lat, lng, room.arenaRadiusMeters, "QR-${room.roomCode}")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("lobby_calibrate_button")
+                                )
+                            }
                         }
                         if (isHost) {
-                            val altMode = if (entryMode == ArenaEntryMode.GPS_AR) ArenaEntryMode.CAMERA_SCAN else ArenaEntryMode.GPS_AR
+                            val altMode = when (entryMode) {
+                                ArenaEntryMode.SHARED_AR -> ArenaEntryMode.CAMERA_SCAN
+                                ArenaEntryMode.CAMERA_SCAN -> ArenaEntryMode.GPS_AR
+                                ArenaEntryMode.GPS_AR -> ArenaEntryMode.SHARED_AR
+                            }
                             TacticalPrimaryButton(
-                                text = "التبديل إلى ${if (altMode == ArenaEntryMode.CAMERA_SCAN) "مسح الكاميرا" else "وضع GPS+AR"}",
+                                text = "التبديل إلى ${altMode.labelAr}",
                                 containerColor = CharcoalSurface,
                                 borderColor = SteelBorder,
                                 onClick = { onSwitchEntryMode(altMode) },

@@ -28,6 +28,8 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.Session
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -132,7 +134,61 @@ object ArCoreHelper {
             false
         }
     }
+
+    /**
+     * Probes whether the device supports ARCore Depth API (Config.DepthMode.AUTOMATIC)
+     * without conflicting with the active CameraX preview stream.
+     * Note: CameraX and ARCore cannot hold the rear camera simultaneously without
+     * Shared Camera; during active CameraX+Pose matches this reports real hardware
+     * support truthfully so distance estimation uses Depth when ARCore session owns camera,
+     * and falls back cleanly to Pose + shared spatial calibration otherwise.
+     */
+    fun probeDepthSupport(context: Context): ArCoreDepthStatus {
+        return try {
+            val arStatus = checkAvailability(context)
+            if (!arStatus.installed) {
+                return ArCoreDepthStatus(
+                    supported = false,
+                    activeInCurrentCameraMode = false,
+                    statusLabelAr = "Depth غير متاح (يُستخدم Pose + المعايرة)"
+                )
+            }
+            val session = Session(context)
+            val depthSupported = try {
+                session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+            } finally {
+                session.close()
+            }
+            Log.i(TAG_AR, "ARCore DepthMode.AUTOMATIC supported=$depthSupported")
+            if (depthSupported) {
+                ArCoreDepthStatus(
+                    supported = true,
+                    activeInCurrentCameraMode = false,
+                    statusLabelAr = "Depth مدعوم بالجهاز (وضع Pose نشط)"
+                )
+            } else {
+                ArCoreDepthStatus(
+                    supported = false,
+                    activeInCurrentCameraMode = false,
+                    statusLabelAr = "Depth غير مدعوم — تقدير المسافة عبر Pose"
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG_AR, "ARCore Depth probe skipped: ${e.message}")
+            ArCoreDepthStatus(
+                supported = false,
+                activeInCurrentCameraMode = false,
+                statusLabelAr = "تقدير المسافة عبر Pose + المعايرة المكانية"
+            )
+        }
+    }
 }
+
+data class ArCoreDepthStatus(
+    val supported: Boolean = false,
+    val activeInCurrentCameraMode: Boolean = false,
+    val statusLabelAr: String = "جاري فحص Depth API..."
+)
 
 fun checkGpsHardwareStatus(context: Context): GpsHardwareStatus {
     val hasFine = ContextCompat.checkSelfPermission(
@@ -723,6 +779,7 @@ object TacticalSfx {
 
     fun playHit(enabled: Boolean) = playTone(760.0, 90, enabled, 0.34f)
     fun playHeadshot(enabled: Boolean) = playTone(1320.0, 145, enabled, 0.42f)
+    fun playIncomingDamage(enabled: Boolean) = playTone(185.0, 165, enabled, 0.46f)
     fun playEmptyClick(enabled: Boolean) = playTone(380.0, 55, enabled, 0.24f)
     fun playPauseAlert(enabled: Boolean) = playTone(620.0, 220, enabled, 0.35f)
 }

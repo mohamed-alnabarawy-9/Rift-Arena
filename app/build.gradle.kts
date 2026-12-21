@@ -21,6 +21,7 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    manifestPlaceholders["AR_CORE_API_KEY"] = System.getenv("AR_CORE_API_KEY") ?: ""
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -130,6 +131,9 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.google.ar.core)
+  implementation(libs.mlkit.pose.detection)
+  implementation(libs.opencv)
+  implementation(libs.mediapipe.tasks.vision)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

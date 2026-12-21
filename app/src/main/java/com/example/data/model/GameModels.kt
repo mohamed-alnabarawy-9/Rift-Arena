@@ -24,10 +24,15 @@ enum class GameMode(val wireValue: String, val labelAr: String, val descriptionA
 }
 
 enum class ArenaEntryMode(val wireValue: String, val labelAr: String, val descAr: String) {
+    SHARED_AR(
+        "SHARED_AR",
+        "ساحة AR مشتركة (نفس المكان)",
+        "لعب جماعي حقيقي في نفس الغرفة عبر ARCore Motion Tracking + Cloud Anchors أو علامة AprilTag + Depth API (بدون الحاجة لـ GPS)"
+    ),
     GPS_AR(
         "GPS_AR",
         "وضع GPS + AR",
-        "تحديد الساحة بالموقع الجغرافي وكود QR ومراقبة حدود الأمان"
+        "تحديد الساحة بالموقع الجغرافي وكود QR ومراقبة حدود الأمان (خارجي اختياري)"
     ),
     CAMERA_SCAN(
         "CAMERA_SCAN",
@@ -37,7 +42,7 @@ enum class ArenaEntryMode(val wireValue: String, val labelAr: String, val descAr
 
     companion object {
         fun fromWire(value: String?): ArenaEntryMode =
-            entries.firstOrNull { it.wireValue == value } ?: GPS_AR
+            entries.firstOrNull { it.wireValue == value } ?: SHARED_AR
     }
 }
 
@@ -243,7 +248,7 @@ data class UserProfile(
     val performancePoints: Long = 0L,
     val bestScore: Long = 0L,
     val primaryWeaponId: String = "m4_vanguard",
-    val secondaryWeaponId: String = "deagle_apex",
+    val secondaryWeaponId: String = "g18_tactical",
     val movementMode: String = MovementMode.REAL_MOVEMENT.wireValue,
     val status: String = PlayerPresenceStatus.ONLINE.wireValue,
     val createdAt: Timestamp? = null,
@@ -324,7 +329,7 @@ data class GameRoom(
     val currentRound: Long = 1L,
     val roundEndsAtMillis: Long = 0L,
     val status: String = RoomStatus.LOBBY.wireValue,
-    val entryMode: String = ArenaEntryMode.GPS_AR.wireValue,
+    val entryMode: String = ArenaEntryMode.SHARED_AR.wireValue,
     val arenaLat: Double = 0.0,
     val arenaLng: Double = 0.0,
     val arenaRadiusMeters: Double = 45.0,
@@ -333,6 +338,13 @@ data class GameRoom(
     val scannedPlayerCount: Long = 0L,
     val arenaAnchorCode: String = "",
     @get:PropertyName("arenaCalibrated") @set:PropertyName("arenaCalibrated") var arenaCalibrated: Boolean = false,
+    val cloudAnchorId: String = "",
+    val cloudAnchorState: String = "IDLE",
+    val calibrationMethod: String = "NONE",
+    val aprilTagId: Long = 0L,
+    val aprilTagSizeMeters: Double = 0.16,
+    @get:PropertyName("depthSupported") @set:PropertyName("depthSupported") var depthSupported: Boolean = false,
+    @get:PropertyName("sharedOriginReady") @set:PropertyName("sharedOriginReady") var sharedOriginReady: Boolean = false,
     val teamAlphaScore: Long = 0L,
     val teamBravoScore: Long = 0L,
     val winnerLabel: String = "",
@@ -354,16 +366,16 @@ data class RoomPlayer(
     val team: String = TeamSide.ALPHA.wireValue,
     @get:PropertyName("ready") @set:PropertyName("ready") var ready: Boolean = false,
     @get:PropertyName("connected") @set:PropertyName("connected") var connected: Boolean = true,
-    val hp: Long = 200L,
-    val maxHp: Long = 200L,
+    val hp: Long = 1000L,
+    val maxHp: Long = 1000L,
     @get:PropertyName("alive") @set:PropertyName("alive") var alive: Boolean = true,
     val primaryWeaponId: String = "m4_vanguard",
-    val secondaryWeaponId: String = "deagle_apex",
-    val activeWeaponSlot: Long = 1L, // 1=Primary, 2=Secondary
+    val secondaryWeaponId: String = "g18_tactical",
+    val activeWeaponSlot: Long = 1L, // 1=Automatic Rifle, 2=Standard Pistol
     val primaryMagAmmo: Long = 30L,
     val primaryReserveAmmo: Long = 120L,
-    val secondaryMagAmmo: Long = 7L,
-    val secondaryReserveAmmo: Long = 35L,
+    val secondaryMagAmmo: Long = 12L,
+    val secondaryReserveAmmo: Long = 48L,
     @get:PropertyName("crouching") @set:PropertyName("crouching") var crouching: Boolean = false,
     val movementMode: String = MovementMode.REAL_MOVEMENT.wireValue,
     @get:PropertyName("inSafeArena") @set:PropertyName("inSafeArena") var inSafeArena: Boolean = true,
@@ -373,17 +385,30 @@ data class RoomPlayer(
     val gpsAccuracyMeters: Double = 0.0,
     val relX: Double = 0.0,
     val relZ: Double = 0.0,
+    val sharedX: Double = 0.0,
+    val sharedY: Double = 0.0,
+    val sharedZ: Double = 0.0,
+    val sharedQx: Double = 0.0,
+    val sharedQy: Double = 0.0,
+    val sharedQz: Double = 0.0,
+    val sharedQw: Double = 1.0,
+    val trackingState: String = "INITIALIZING",
+    val trackingConfidence: Double = 0.0,
+    @get:PropertyName("depthOccluded") @set:PropertyName("depthOccluded") var depthOccluded: Boolean = false,
     val headingDeg: Double = 0.0,
     val arStatus: String = "UNKNOWN",
     val appStatus: String = PlayerPresenceStatus.IN_ROOM.wireValue,
     val eliminations: Long = 0L,
     val damageDealt: Long = 0L,
+    val comboCount: Long = 0L,
+    val comboPoints: Long = 0L,
     @get:PropertyName("voiceMuted") @set:PropertyName("voiceMuted") var voiceMuted: Boolean = true,
     @get:PropertyName("speaking") @set:PropertyName("speaking") var speaking: Boolean = false,
     val lastHitDamage: Long = 0L,
     val lastHitZone: String = "",
     val lastHitByUid: String = "",
     val lastHitShotId: String = "",
+    val lastHitFromAzimuthDeg: Double = 0.0,
     val lastHitAtMillis: Long = 0L,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -458,6 +483,7 @@ data class GameSettings(
     val cachedTotalPlayers: Long = 0L,
     val cachedPlayerRank: Long = 0L,
     val lastGlobalStatsRefreshMillis: Long = 0L,
+    val reduceDamageEffects: Boolean = false,
     val privacyForegroundLocationOnly: Boolean = true,
     val privacyNoVideoRecording: Boolean = true
 )
